@@ -107,9 +107,15 @@ std::string rdBusyText(const std::string& action) {
 void rdHeader(RdCtx& g) {
     const Color onSurf = g.app.color("on_surface"), variant = g.app.color("on_surface_variant");
     const CcRadio& R = g.R;
-    const bool radioOn = g.wifi ? R.wifi == "on" : R.bt == "on";
+    const auto& jobs = g.wifi ? g.app.wifiJobs : g.app.btJobs;
+    const bool radioOn = jobs.power.valid() ? jobs.wantOn : ccPowerState(g.C, g.wifi) == "on";
     std::string sub;
-    if (g.wifi ? R.wifiScan : R.btScan) sub = "Scanning...";
+    const bool scanning = radioOn && !jobs.power.valid() && jobs.scan.valid();
+    if (jobs.power.valid()) sub = jobs.wantOn ? "Turning on..." : "Turning off...";
+    else if (!jobs.powerError.empty()) sub = jobs.powerError;
+    else if (scanning) sub = "Scanning...";
+    else if (!jobs.scanError.empty() && radioOn) sub = jobs.scanError;
+    else if (!g.C.stamp && !R.listStamp) sub = "Loading...";
     else if (!radioOn) sub = "Off";
     else if (g.wifi) {
         const auto it = std::find_if(R.aps.begin(), R.aps.end(), [](const CcAp& a) { return a.active; });
@@ -122,8 +128,29 @@ void rdHeader(RdCtx& g) {
     rdIconBtn(g, back, "arrow-left", rdHit(g, back, CcHkBack, 0, "", "Back"));
     const RdSize t = rdText(g.cr, g.L, g.wifi ? "Wi-Fi" : "Bluetooth", "Sans Bold 13", 64, 18, onSurf, 1, 204);
     rdText(g.cr, g.L, sub, "Sans 9", 64, 18 + t.h + 1, variant, 1, 204);
-    rdIconBtn(g, scan, g.wifi ? "refresh" : "radar", rdHit(g, scan, CcHkScan, 0, "", g.wifi ? "Scan for networks" : "Scan for devices"));
-    rdSwitch(g, 324, 22, radioOn, rdHit(g, {324, 22, 52, 32}, CcHkSwitch, 0, "", "Turn on or off"));
+    const bool canScan = radioOn && !jobs.power.valid() && !scanning;
+    if (scanning) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double angle = std::fmod(t, 1.0) * 2 * M_PI;
+        cairo_save(g.cr);
+        setSource(g.cr, g.app.color("primary"));
+        cairo_set_line_width(g.cr, 3);
+        cairo_set_line_cap(g.cr, CAIRO_LINE_CAP_ROUND);
+        cairo_new_path(g.cr);  // the text layout left a current point on the header
+        cairo_arc(g.cr, scan.x + scan.w / 2, scan.y + scan.h / 2, 11, angle, angle + 1.45 * M_PI);
+        cairo_stroke(g.cr);
+        cairo_restore(g.cr);
+    } else {
+        if (!canScan) {
+            cairo_save(g.cr);
+            cairo_rectangle(g.cr, scan.x, scan.y, scan.w, scan.h);
+            cairo_clip(g.cr);
+            cairo_push_group(g.cr);
+        }
+        rdIconBtn(g, scan, g.wifi ? "refresh" : "radar", canScan && rdHit(g, scan, CcHkScan, 0, "", g.wifi ? "Scan for networks" : "Scan for devices"));
+        if (!canScan) { cairo_pop_group_to_source(g.cr); cairo_paint_with_alpha(g.cr, 0.38); cairo_restore(g.cr); }
+    }
+    rdSwitch(g, 324, 22, radioOn, !jobs.power.valid() && ccPowerState(g.C, g.wifi) != "absent" && rdHit(g, {324, 22, 52, 32}, CcHkSwitch, 0, "", "Turn on or off"));
 }
 
 bool rdRowFrame(RdCtx& g, double y, const std::string& target, bool active, const char* tip) {
@@ -185,15 +212,22 @@ void rdEmpty(RdCtx& g, const char* title, const char* sub) {
 
 void rdList(RdCtx& g) {
     const CcRadio& R = g.R;
-    const bool radioOn = g.wifi ? R.wifi == "on" : R.bt == "on";
-    const bool scanning = g.wifi ? R.wifiScan : R.btScan;
+    const auto& jobs = g.wifi ? g.app.wifiJobs : g.app.btJobs;
+    const bool radioOn = jobs.power.valid() ? jobs.wantOn : ccPowerState(g.C, g.wifi) == "on";
+    const bool scanning = jobs.scan.valid();
     const size_t count = g.wifi ? R.aps.size() : R.devs.size();
-    if (!radioOn) {
+    if (jobs.power.valid()) {
+        rdEmpty(g, jobs.wantOn ? "Turning on..." : "Turning off...", "");
+    } else if (!R.listStamp && (radioOn || !g.C.stamp)) {
+        rdEmpty(g, scanning ? "Scanning..." : "Loading...", "");
+    } else if (!radioOn) {
         if (g.wifi) rdEmpty(g, "Wi-Fi is off", "Turn it on with the switch above.");
         else rdEmpty(g, "Bluetooth is off", "Turn it on with the switch above.");
+    } else if (count == 0 && scanning) {
+        rdEmpty(g, "Scanning...", "");
     } else if (count == 0) {
-        if (g.wifi) rdEmpty(g, "No networks found", scanning ? "Scanning..." : "Scan again with the button above.");
-        else rdEmpty(g, "No devices found", scanning ? "Scanning..." : "Scan for new devices with the button above.");
+        if (g.wifi) rdEmpty(g, "No networks found", "Scan again with the button above.");
+        else rdEmpty(g, "No devices found", "Scan for new devices with the button above.");
     } else {
         cairo_save(g.cr);
         cairo_rectangle(g.cr, 0, kCcListTop, kCcW, kCcListBottom - kCcListTop);
@@ -225,7 +259,8 @@ void ccRadioBubble(App& app, cairo_t* cr) {
     if (under) bubbleShow(R.bubble, under->key(), under->tip, under->r.x, under->r.y, under->r.w, under->r.h, kCcW, kCcH);
     else bubbleHide(R.bubble);
     const Color bg = app.color("inverse_surface"), fg = app.color("inverse_on_surface");
-    R.bubbleMoving = bubbleDraw(cr, R.bubble, {bg.r, bg.g, bg.b}, {fg.r, fg.g, fg.b});
+    // Fade at a fixed font size so hovering does not populate the font cache at every spring scale.
+    R.bubbleMoving = bubbleDraw(cr, R.bubble, {bg.r, bg.g, bg.b}, {fg.r, fg.g, fg.b}, nullptr, 0.15, false);
 }
 
 struct RdButton { std::string label; int id; bool primary = false, danger = false, enabled = true, left = false; };

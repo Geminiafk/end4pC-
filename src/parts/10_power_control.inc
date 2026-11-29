@@ -231,7 +231,7 @@ bool powerKey(App& app, uint32_t key) {
 void restartShell() { runDetached({"bash", (assetsDir() + "/../scripts/restart.sh").c_str()}); }
 std::string mediaCoverPath(const App& app);
 cairo_surface_t* loadSquare(const std::string& path, int size);
-enum CcId { CcNone = 0, CcPower, CcSettings, CcWifi, CcBt, CcPrev, CcPlay, CcNext, CcAwake, CcNight, CcRec, CcShot, CcBright, CcVol, CcMute, CcUpdates, CcWall, CcMedia, CcRestart };
+enum CcId { CcNone = 0, CcPower, CcSettings, CcWifi, CcBt, CcWifiPower, CcBtPower, CcPrev, CcPlay, CcNext, CcAwake, CcNight, CcRec, CcShot, CcBright, CcVol, CcMute, CcUpdates, CcWall, CcMedia, CcRestart };
 struct CcItem { Rect r; int id; };
 constexpr double kCcW = 392, kCcPad = 16, kCcGap = 12, kCcRoom = 20;
 constexpr double kCcHeaderH = 44, kCcRowH = 188, kCcWideH = 64;
@@ -271,7 +271,13 @@ int ccAt(double x, double y) {
     const auto items = ccItems();
     int hit = CcNone;
     for (const auto& it : items)
-        if (it.r.contains(x, y)) hit = it.id;
+        if (it.r.contains(x, y)) {
+            hit = it.id;
+            if (hit == CcWifi || hit == CcBt) {
+                const double dx = x - (it.r.x + 44), dy = y - (it.r.y + it.r.h / 2);
+                if (dx * dx + dy * dy <= 28 * 28) return hit == CcWifi ? CcWifiPower : CcBtPower;
+            }
+        }
     return hit;
 }
 
@@ -292,13 +298,12 @@ void ccRunScript(const char* a, const char* b = nullptr) {
     if (b) runDetached({"bash", script.c_str(), a, b});
     else runDetached({"bash", script.c_str(), a});
 }
+bool ccFileChanged(const std::string& path, long long& stamp, std::string& text);
 void ccReadStatus(App& app) {
     ControlCenter& C = app.cc;
-    const std::string path = ccCacheDir() + "/cc.txt";
-    struct stat st {};
-    if (stat(path.c_str(), &st) != 0 || st.st_mtime == C.stamp) return;
-    C.stamp = st.st_mtime;
-    std::istringstream in(ccFileRead(path));
+    std::string text;
+    if (!ccFileChanged(ccCacheDir() + "/cc.txt", C.stamp, text)) return;
+    std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
         const size_t eq = line.find('=');
@@ -320,56 +325,23 @@ void setKeepAwake(App& app, bool on) {
 
 std::string ccSignature(const App& app) {
     const ControlCenter& C = app.cc;
-    return app.netKind + C.wifi + C.wifiName + C.bt + C.btName + C.night + app.musicStatus + app.musicTitle + app.musicArtist + std::to_string(app.volume) + (app.muted ? "m" : "u") +
+    return (C.stamp ? "ready" : "loading") + app.netKind + C.wifi + C.wifiName + C.bt + C.btName + C.night + app.musicStatus + app.musicTitle + app.musicArtist + std::to_string(app.volume) + (app.muted ? "m" : "u") +
            std::to_string(app.brightness) + std::string(app.idler ? "k" : "s") + (app.recording ? "r" : "i") + std::to_string(app.updatesTotal) + (app.updatesChecking ? "u" : "d") + std::to_string(C.hover) + std::to_string(C.drag);
 }
 
+const std::string& ccPowerState(const ControlCenter& C, bool wifi) {
+    if (C.stamp) return wifi ? C.wifi : C.bt;
+    return wifi ? C.radio.wifi : C.radio.bt;
+}
+void ccToggleRadio(App& app, bool wifi);
 void ccDrawRadioPage(App& app, cairo_t* cr, PangoLayout* layout, double x0);
 void ccOpenRadio(App& app, int page);
 void ccRadioMotion(App& app);
 void ccRadioClick(App& app);
 void ccRadioBubble(App& app, cairo_t* cr);
 
-void drawControlCenter(App& app) {
+void ccDrawDashboard(App& app, cairo_t* cr, PangoLayout* layout) {
     ControlCenter& C = app.cc;
-    if (!C.open() || !C.configured) return;
-    C.signature = ccSignature(app);
-    if (!app.avatarTried) loadAvatar(app);
-    const int W = kCcSurfW, H = kCcSurfH;
-    hidpi::Frame hf;
-    if (!hidpi::begin(hf, W, H, C.scale.factor(), "end4pC-control")) return;
-    cairo_surface_t* surface = hf.surface;
-    cairo_t* cr = mkcr(surface);
-    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_set_source_rgba(cr, 0, 0, 0, 0);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-
-    const double rev = std::max(0.0, C.anim.reveal);
-    double gox = 0, goy = 0;
-    popGrowOrigin(app, kCcRoom, kCcRoom, kCcW, kCcH, C.along, gox, goy);
-    popGroupBegin(cr);
-
-    static cairo_surface_t* shadow = makeShadowMask(kCcW, kCcH, 32);
-    setSource(cr, app.color("shadow"), 0.3);
-    cairo_mask_surface(cr, shadow, kCcRoom - kLaunShadow, kCcRoom - kLaunShadow + 2);
-    cairo_translate(cr, kCcRoom, kCcRoom);
-    cairo_save(cr);
-    roundedRect(cr, 0, 0, kCcW, kCcH, 32);
-    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-    cairo_fill(cr);
-    cairo_restore(cr);
-    roundedRect(cr, 0, 0, kCcW, kCcH, 32);
-    setSource(cr, app.color("surface"), app.cfg.barOpacity / 100.0);
-    cairo_fill(cr);
-
-    PangoLayout* layout = pango_cairo_create_layout(cr);
-    const double view = easeInOutCubic(C.slide);
-    cairo_save(cr);
-    if (view >= 1) cairo_rectangle(cr, 0, 0, 0, 0);
-    else roundedRect(cr, 0, 0, kCcW, kCcH, 32);
-    cairo_clip(cr);
-    cairo_translate(cr, -view * kCcW, 0);
     const auto now = std::chrono::steady_clock::now();
     const auto tiles = ccItems();
     if (C.hover != C.tickId) { C.tickId = C.hover; C.tickSince = now; }
@@ -458,18 +430,32 @@ void drawControlCenter(App& app) {
         cairo_fill(cr);
         const double a = absent ? 0.4 : 1.0, d = r.h >= 80 ? 56 : 44;
         circle(r.x + 16 + d / 2, r.y + r.h / 2, d / 2, active ? primary : app.color("surface_container_highest"), absent ? 0.5 : 1);
+        if ((id == CcWifi && C.wifi != "absent" && hot(CcWifiPower)) ||
+            (id == CcBt && !absent && hot(CcBtPower)))
+            circle(r.x + 16 + d / 2, r.y + r.h / 2, d / 2, active ? onPrimary : onSurf, 0.14);
         drawIcon(cr, icon, r.x + 16 + (d - 26) / 2, r.y + (r.h - 26) / 2, 26, active ? onPrimary : onSurf, active);
         const double tx = r.x + 16 + d + 12, tw = r.x + r.w - 12 - tx;
         const int th = label(title, "Sans Bold 11", tx, r.y + r.h / 2 - 20, onSurf, a, tw);
         label(sub, "Sans 9", tx, r.y + r.h / 2 - 20 + th + 1, variant, a, tw);
     };
-    if (C.wifi == "absent") {
+    auto radioTile = [&](bool wifi) {
+        const CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
+        const auto& state = ccPowerState(C, wifi);
+        const auto& name = wifi ? C.wifiName : C.btName;
+        const bool on = jobs.power.valid() ? jobs.wantOn : state == "on";
+        std::string sub = state == "absent" ? "Not available" : on ? (name.empty() ? "On" : name) : "Off";
+        if (jobs.power.valid()) sub = on ? "Turning on..." : "Turning off...";
+        else if (!jobs.powerError.empty()) sub = jobs.powerError;
+        else if (!C.stamp && !C.radio.listStamp) sub = "Loading...";
+        wide(wifi ? CcWifi : CcBt, wifi ? "wi-fi-router" : "bluetooth", wifi ? "Wi-Fi" : "Bluetooth", sub, on, state == "absent");
+    };
+    if (C.stamp && C.wifi == "absent" && !app.wifiJobs.power.valid()) {
         const bool up = app.netKind != "none";
         wide(CcWifi, "settings_ethernet", app.netKind == "vpn" ? "VPN" : "Ethernet", up ? "Connected" : "No connection", up, false);
     } else {
-        wide(CcWifi, "wi-fi-router", "Wi-Fi", C.wifi == "off" ? "Off" : (C.wifiName.empty() ? "On" : C.wifiName), C.wifi == "on", false);
+        radioTile(true);
     }
-    wide(CcBt, "bluetooth", "Bluetooth", C.bt == "absent" ? "Not available" : C.bt == "off" ? "Off" : (C.btName.empty() ? "On" : C.btName), C.bt == "on", C.bt == "absent");
+    radioTile(false);
 
     {
         const Rect first = rectOf(CcPrev), last = rectOf(CcNext), play = rectOf(CcPlay);
@@ -576,7 +562,53 @@ void drawControlCenter(App& app) {
         wide(CcUpdates, "download-square", "Updates", total < 0 ? "Not checked" : total == 0 ? "Up to date" : std::to_string(total) + " pending", total > 0, false);
         wide(CcWall, "gallery", "Wallpaper", "Pick one", false, false);
     }
+}
+
+void drawControlCenter(App& app) {
+    ControlCenter& C = app.cc;
+    if (!C.open() || !C.configured) return;
+    C.signature = ccSignature(app);
+    if (!app.avatarTried) loadAvatar(app);
+    const int W = kCcSurfW, H = kCcSurfH;
+    hidpi::Frame hf;
+    if (!hidpi::begin(hf, W, H, C.scale.factor(), "end4pC-control")) return;
+    cairo_surface_t* surface = hf.surface;
+    cairo_t* cr = mkcr(surface);
+    cairo_set_user_data(cr, &kPanelIcons, &C.icons, nullptr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+    const double rev = std::max(0.0, C.anim.reveal);
+    double gox = 0, goy = 0;
+    popGrowOrigin(app, kCcRoom, kCcRoom, kCcW, kCcH, C.along, gox, goy);
+    // Draw directly to the shared frame. Only the opening/closing effect needs a second image.
+    if (wmKind() != Wm::Sway) {
+        if (!C.shadow) C.shadow = makeShadowMask(kCcW, kCcH, 32);
+        setSource(cr, app.color("shadow"), 0.3);
+        cairo_mask_surface(cr, C.shadow, kCcRoom - kLaunShadow, kCcRoom - kLaunShadow + 2);
+    }
+    cairo_translate(cr, kCcRoom, kCcRoom);
+    cairo_save(cr);
+    roundedRect(cr, 0, 0, kCcW, kCcH, 32);
+    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+    cairo_fill(cr);
     cairo_restore(cr);
+    roundedRect(cr, 0, 0, kCcW, kCcH, 32);
+    setSource(cr, app.color("surface"), app.cfg.barOpacity / 100.0);
+    cairo_fill(cr);
+
+    PangoLayout* layout = pango_cairo_create_layout(cr);
+    const double view = easeInOutCubic(C.slide);
+    if (view < 1) {
+        cairo_save(cr);
+        roundedRect(cr, 0, 0, kCcW, kCcH, 32);
+        cairo_clip(cr);
+        cairo_translate(cr, -view * kCcW, 0);
+        ccDrawDashboard(app, cr, layout);
+        cairo_restore(cr);
+    } else C.ticking = false;
     if (C.page != CcPageNone && C.slide > 0) {
         cairo_save(cr);
         roundedRect(cr, 0, 0, kCcW, kCcH, 32);
@@ -587,9 +619,22 @@ void drawControlCenter(App& app) {
     ccRadioBubble(app, cr);
 
     g_object_unref(layout);
-    if (rev > 0.001) popGroupEnd(cr, rev, gox, goy, C.anim.phase == kPopOut ? 1.0 : std::min(1.0, rev * 8));
-    else cairo_pattern_destroy(cairo_pop_group(cr));
     cairo_destroy(cr);
+    if (rev != 1) {
+        hidpi::Frame animated;
+        if (!hidpi::begin(animated, W, H, C.scale.factor(), "end4pC-control-motion")) {
+            hidpi::abandon(hf);
+            return;
+        }
+        if (rev > 0.001) {
+            cairo_t* motion = mkcr(animated.surface);
+            cairo_set_source_surface(motion, hf.surface, 0, 0);
+            popPaintSource(motion, rev, gox, goy, C.anim.phase == kPopOut ? 1.0 : std::min(1.0, rev * 8));
+            cairo_destroy(motion);
+        }
+        hidpi::abandon(hf);
+        hf = animated;
+    }
     wl_buffer* buffer = hidpi::buffer(hf, app.shm);
     if (!buffer) return;
     wl_buffer_add_listener(buffer, &kBufferListener, nullptr);
@@ -612,6 +657,9 @@ void closeControlCenter(App& app) {
     hidpi::detach(C.scale);
     wl_surface_destroy(C.surface);
     if (C.cover) cairo_surface_destroy(C.cover);
+    if (C.shadow) cairo_surface_destroy(C.shadow);
+    for (const auto& entry : C.icons)
+        if (entry.second) cairo_surface_destroy(entry.second);
     C = ControlCenter{};
     app.onCc = false;
     updateCursor(app);
@@ -824,6 +872,8 @@ void ccClick(App& app) {
         case CcPower: closeControlCenter(app); openPowerMenu(app); return;
         case CcSettings: closeControlCenter(app); toggleSettings(); return;
         case CcRestart: closeControlCenter(app); restartShell(); return;
+        case CcWifiPower: ccToggleRadio(app, true); break;
+        case CcBtPower: ccToggleRadio(app, false); break;
         case CcWifi: if (C.wifi != "absent") ccOpenRadio(app, CcPageWifi); return;
         case CcBt: if (C.bt != "absent") ccOpenRadio(app, CcPageBt); return;
         case CcNight: if (C.night != "absent") { ccRunScript("toggle", "night"); } break;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # end4pC Wi-Fi and Bluetooth pages of the control center. nmcli and bluetoothctl do the work.
 #   netbt.sh list                  -> ~/.cache/end4pC/netbt.txt: the networks and devices as they are now (no scan)
-#   netbt.sh scan wifi|bt          -> a Wi-Fi rescan, or a 15 s Bluetooth discovery; the lists are written before and after
+#   netbt.sh scan wifi|bt          -> a Wi-Fi rescan, or a 15 s Bluetooth discovery; refreshes the cached lists on completion
 #   netbt.sh wifi-connect SSID     -> joins a network whose password is saved, or an open one
 #   netbt.sh wifi-password SSID    -> joins with the password the shell wrote to ~/.cache/end4pC/wifi-psk (read, then removed)
 #   netbt.sh wifi-down SSID        -> disconnects the Wi-Fi card (SSID only names the action)
@@ -31,7 +31,7 @@ wifi_lines() {
     echo "wifi=on"
     echo "wifiIp=$(nmcli -t -f IP4.ADDRESS dev show "$dev" 2>/dev/null | head -n1 | cut -d: -f2 | cut -d/ -f1)"
     saved="$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2=="802-11-wireless"{print $1}')"
-    nmcli -t -f ACTIVE,SIGNAL,SECURITY,SSID dev wifi list 2>/dev/null | while IFS= read -r line; do
+    nmcli -t -f ACTIVE,SIGNAL,SECURITY,SSID dev wifi list --rescan no 2>/dev/null | while IFS= read -r line; do
         active="${line%%:*}"; rest="${line#*:}"
         signal="${rest%%:*}"; rest="${rest#*:}"
         sec="${rest%%:*}"; ssid="${rest#*:}"
@@ -46,7 +46,7 @@ bt_field() { sed -n "s/^[[:space:]]*$2: //p" <<< "$1" | head -n1; }
 bt_lines() {
     local mac name info label paired connected icon battery state
     if ! { compgen -G '/sys/class/bluetooth/hci*' >/dev/null && command -v bluetoothctl >/dev/null 2>&1; }; then echo "bt=absent"; return; fi
-    if timeout 2 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then echo "bt=on"; else echo "bt=off"; fi
+    if timeout 2 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then echo "bt=on"; else echo "bt=off"; return; fi
     timeout 3 bluetoothctl devices 2>/dev/null | while read -r _ mac name; do
         [ -n "$mac" ] || continue
         info="$(timeout 3 bluetoothctl info "$mac" 2>/dev/null)"
@@ -66,15 +66,20 @@ fake_devices() {                                                                
         'AA:BB:CC:00:00:03|Phone|phone|64' 'AA:BB:CC:00:00:04|Mouse M|input-mouse|' 'AA:BB:CC:00:00:05|Speaker S|audio-card|'
 }
 fake_get() { sed -n "s/^$1=//p" "$fakef" 2>/dev/null | head -n1; }
-fake_set() { local t="$fakef.tmp.$$"; { grep -v "^$1=" "$fakef" 2>/dev/null; echo "$1=$2"; } > "$t" && mv -f "$t" "$fakef"; }
-fake_init() {
+fake_set() (
+    exec 8>"$dir/netbt-fake.lock"; flock 8 || exit 1
+    local t="$fakef.tmp.$$"
+    { grep -v "^$1=" "$fakef" 2>/dev/null; echo "$1=$2"; } > "$t" && mv -f "$t" "$fakef"
+)
+fake_init() (
+    exec 8>"$dir/netbt-fake.lock"; flock 8 || exit 1
     [ -f "$fakef" ] && return
     printf 'wifi=on\nactive=Home-5G\nknown=Home-5G|Guest\nbt=on\n' > "$fakef"
     fake_devices | while IFS='|' read -r mac _ _ _; do
         case "$mac" in *:01) s=connected ;; *:02|*:03) s=paired ;; *) s=new ;; esac
         echo "dev.$mac=$s" >> "$fakef"
     done
-}
+)
 fake_secured() { fake_aps | awk -F'|' -v s="$1" '$1==s{print $3; exit}' | grep -q 1; }
 fake_known() { case "|$(fake_get known)|" in *"|$1|"*) return 0 ;; esac; return 1; }
 fake_lines() {
@@ -99,19 +104,23 @@ fake_lines() {
 }
 
 # ---- lists
-lists() {
+lists() (
+    # Polls may be dropped while another snapshot is being built. An action's
+    # final refresh waits so an older snapshot cannot overwrite its result.
+    exec 9>"$dir/netbt-list.lock"
+    if [ "${1:-}" = poll ]; then flock -n 9 || return 0; else flock 9 || return 1; fi
     {
         if [ -n "$fake" ]; then fake_lines; else wifi_lines; bt_lines; fi
         if scanning wifi; then echo "wifiScan=1"; else echo "wifiScan=0"; fi
         if scanning bt; then echo "btScan=1"; else echo "btScan=0"; fi
     } | write_atomic "$listf"
-}
+)
 
 # ---- actions
 # wifi_join SSID PASSWORD: PASSWORD is empty for a saved or an open network.
 wifi_join() {
     local ssid="$1" pw="$2" log="$dir/netbt-connect.log" status=fail rc
-    set_act wifi-connect "$ssid" busy; lists
+    set_act wifi-connect "$ssid" busy
     if [ -n "$fake" ]; then
         sleep 1
         if [ -z "$pw" ] && fake_secured "$ssid" && ! fake_known "$ssid"; then status=secrets
@@ -135,14 +144,14 @@ do_wifi_password() {
 }
 do_wifi_down() {
     local dev rc=1
-    set_act wifi-down "$1" busy; lists
+    set_act wifi-down "$1" busy
     if [ -n "$fake" ]; then sleep 0.6; fake_set active ""; rc=0
     else dev="$(wifi_dev)"; [ -n "$dev" ] && nmcli device disconnect "$dev" >/dev/null 2>&1 </dev/null; rc=$?; fi
     set_act wifi-down "$1" "$([ "$rc" -eq 0 ] && echo ok || echo fail)"; lists
 }
 do_bt() {  # do_bt ACTION MAC
     local action="$1" mac="$2" st=fail out cur
-    set_act "$action" "$mac" busy; lists
+    set_act "$action" "$mac" busy
     if [ -n "$fake" ]; then
         sleep 0.8
         cur="$(fake_get "dev.$mac")"
@@ -166,22 +175,29 @@ do_bt() {  # do_bt ACTION MAC
     set_act "$action" "$mac" "$st"; lists
 }
 do_scan() {
-    local what="$1"
-    touch "$dir/netbt-scan-$what"; lists
+    local what="$1" rc=0
+    touch "$dir/netbt-scan-$what"
     if [ -n "$fake" ]; then sleep 1.5
-    elif [ "$what" = wifi ]; then nmcli dev wifi list --rescan yes >/dev/null 2>&1 </dev/null
-    else timeout 25 bluetoothctl --timeout 15 scan on >/dev/null 2>&1 </dev/null; fi
-    rm -f "$dir/netbt-scan-$what"; lists
+    elif [ "$what" = wifi ]; then timeout 25 nmcli dev wifi list --rescan yes >/dev/null 2>&1 </dev/null || rc=$?
+    else timeout 25 bluetoothctl --timeout 15 scan on >/dev/null 2>&1 </dev/null || rc=$?; fi
+    rm -f "$dir/netbt-scan-$what"
+    lists && [ "$rc" -eq 0 ] && echo ok
 }
 
 case "${1:-}" in
-    list) lists ;;
+    list) lists poll ;;
+    snapshot) lists ;;
     scan) case "${2:-}" in wifi|bt) do_scan "$2" ;; *) echo "usage: netbt.sh scan wifi|bt" >&2; exit 2 ;; esac ;;
     wifi-connect) [ -n "${2:-}" ] && wifi_join "$2" "" ;;
     wifi-password) [ -n "${2:-}" ] && do_wifi_password "$2" ;;
     wifi-down) do_wifi_down "${2:-}" ;;
     bt-connect|bt-disconnect|bt-pair|bt-forget)
         if [[ "${2:-}" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then do_bt "$1" "$2"; else echo "not a device address" >&2; exit 2; fi ;;
+    fake-power)
+        [ -n "$fake" ] || exit 1
+        case "${2:-}:${3:-}" in wifi:on|wifi:off|bt:on|bt:off) ;; *) exit 2 ;; esac
+        fake_init
+        fake_set "$2" "$3" ;;
     fake-toggle)
         [ -n "$fake" ] || exit 0
         fake_init

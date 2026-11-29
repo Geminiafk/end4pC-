@@ -1,5 +1,5 @@
 
-constexpr double kCcSlideS = 0.3;
+constexpr double kCcSlideS = 0.18;
 constexpr double kCcListTop = 72, kCcListBottom = kCcH - kCcPad - 24;
 constexpr double kRadioRowH = 64;
 constexpr int kRadioPollMs = 5000;
@@ -8,6 +8,25 @@ void netbtRun(const char* action, const char* arg = nullptr) {
     const std::string script = assetsDir() + "/../scripts/netbt.sh";
     if (arg) runDetached({"bash", script.c_str(), action, arg});
     else runDetached({"bash", script.c_str(), action});
+}
+
+void ccToggleRadio(App& app, bool wifi) {
+    CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
+    const auto& state = ccPowerState(app.cc, wifi);
+    if (jobs.power.valid() || state == "absent") return;
+    jobs.wantOn = state != "on";
+    jobs.powerError.clear();
+    jobs.scanError.clear();
+    std::vector<std::string> args{"bash", assetsDir() + "/../scripts/cc.sh", "power", wifi ? "wifi" : "bt", jobs.wantOn ? "on" : "off"};
+    jobs.power = std::async(std::launch::async, [args] { return captureArgv(args); });
+}
+
+void ccStartScan(App& app, bool wifi) {
+    CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
+    if (jobs.scan.valid() || jobs.power.valid() || ccPowerState(app.cc, wifi) != "on") return;
+    jobs.scanError.clear();
+    std::vector<std::string> args{"bash", assetsDir() + "/../scripts/netbt.sh", "scan", wifi ? "wifi" : "bt"};
+    jobs.scan = std::async(std::launch::async, [args] { return captureArgv(args); });
 }
 
 void ccWritePsk(const std::string& pw) {
@@ -63,9 +82,7 @@ void ccRadioParseLists(CcRadio& R, const std::string& text) {
         const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         if (k == "wifi") R.wifi = v;
         else if (k == "wifiIp") R.wifiIp = v;
-        else if (k == "wifiScan") R.wifiScan = v == "1";
         else if (k == "bt") R.bt = v;
-        else if (k == "btScan") R.btScan = v == "1";
         else if (k == "ap") {  // active, signal, secured, saved, ssid
             const auto f = splitTabs(v);
             if (f.size() >= 5) R.aps.push_back({f[4], std::atoi(f[1].c_str()), f[0] == "1", f[2] == "1", f[3] == "1"});
@@ -169,9 +186,9 @@ void ccOpenRadio(App& app, int page) {
     C.hover = 0;
     C.radio.hover.clear();
     C.radio.nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(kRadioPollMs);
-    if (page == CcPageWifi) netbtRun("scan", "wifi");
-    else netbtRun("list");
     ccRadioRead(app);
+    C.scanWifiOnOpen = page == CcPageWifi;
+    if (!C.radio.listStamp || page == CcPageBt || ccPowerState(C, true) != "on") netbtRun("list");
     drawControlCenter(app);
 }
 void ccCloseRadio(App& app) {
@@ -184,6 +201,21 @@ void ccCloseRadio(App& app) {
 void ccRadioTick(App& app, std::chrono::steady_clock::time_point before, int& timeoutMs) {
     ControlCenter& C = app.cc;
     CcRadio& R = C.radio;
+    bool changed = false;
+    for (bool wifi : {true, false}) {
+        CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
+        if (jobs.power.valid() && jobs.power.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (jobs.power.get() != "ok\n") jobs.powerError = "Toggle failed";
+            ccReadStatus(app);
+            if (C.pageOpen) netbtRun("list");
+            changed = true;
+        }
+        if (jobs.scan.valid() && jobs.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (jobs.scan.get() != "ok\n" && ccPowerState(C, wifi) == "on" && !jobs.power.valid()) jobs.scanError = "Scan failed. Try again.";
+            changed = true;
+        }
+        if (jobs.power.valid()) timeoutMs = timeoutMs < 0 ? 80 : std::min(timeoutMs, 80);
+    }
     const double target = C.pageOpen ? 1.0 : 0.0;
     if (C.slide != target) {
         const double dt = C.slideAt == std::chrono::steady_clock::time_point{} ? 0.016 : std::min(0.1, std::chrono::duration<double>(before - C.slideAt).count());
@@ -199,9 +231,23 @@ void ccRadioTick(App& app, std::chrono::steady_clock::time_point before, int& ti
     if (R.bubbleMoving) { drawControlCenter(app); timeoutMs = timeoutMs < 0 ? 16 : std::min(timeoutMs, 16); }
     if (C.pageOpen && C.page != CcPageNone) {
         if (before >= R.nextPoll) { netbtRun("list"); R.nextPoll = before + std::chrono::milliseconds(kRadioPollMs); }
-        if (ccRadioRead(app)) drawControlCenter(app);
+        if (ccRadioRead(app)) changed = true;
+        if (C.scanWifiOnOpen && (C.stamp || R.listStamp)) {
+            C.scanWifiOnOpen = false;
+            ccStartScan(app, true);
+        }
+        const auto& jobs = C.page == CcPageWifi ? app.wifiJobs : app.btJobs;
+        if (jobs.scan.valid() && !jobs.power.valid() && ccPowerState(C, C.page == CcPageWifi) == "on") {
+            if (before >= C.nextScanFrame) {
+                changed = true;
+                C.nextScanFrame = before + std::chrono::milliseconds(33);
+            }
+            const int ms = std::max(1, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(C.nextScanFrame - before).count()));
+            timeoutMs = timeoutMs < 0 ? ms : std::min(timeoutMs, ms);
+        }
         timeoutMs = timeoutMs < 0 ? 400 : std::min(timeoutMs, 400);
     }
+    if (changed) drawControlCenter(app);
 }
 
 int ccHitIndex(const CcRadio& R, double x, double y) {
@@ -283,8 +329,8 @@ void ccRadioClick(App& app) {
         const bool wifi = C.page == CcPageWifi;
         switch (hit.kind) {
             case CcHkBack: ccCloseRadio(app); break;
-            case CcHkScan: netbtRun("scan", wifi ? "wifi" : "bt"); break;
-            case CcHkSwitch: ccRunScript("toggle", wifi ? "wifi" : "bt"); break;
+            case CcHkScan: ccStartScan(app, wifi); break;
+            case CcHkSwitch: ccToggleRadio(app, wifi); break;
             case CcHkRow: ccRadioRow(app, hit.target, false); break;
             case CcHkInfo: ccRadioRow(app, hit.target, true); break;
             case CcHkButton: ccDlgButton(app, hit.id); break;

@@ -689,7 +689,6 @@ struct CcRadio {
     Elastic band;  // the rubber band at the ends of the list
     std::string wifi = "absent", bt = "absent";
     std::string wifiIp;
-    bool wifiScan = false, btScan = false;
     std::vector<CcAp> aps;
     std::vector<CcDev> devs;
     long long listStamp = 0, actStamp = 0;
@@ -708,7 +707,17 @@ struct CcRadio {
     std::chrono::steady_clock::time_point nextPoll{};
 };
 
+// Outlives the popup so reopening it can observe an operation already in progress.
+struct CcRadioJobs {
+    std::future<std::string> scan, power;
+    bool wantOn = false;
+    std::string powerError, scanError;
+};
+
+using IconMaskCache = std::map<std::string, cairo_surface_t*>;
+
 struct ControlCenter {
+    IconMaskCache icons;
     int tickId = 0;
     std::chrono::steady_clock::time_point tickSince{};
     bool ticking = false;
@@ -720,7 +729,8 @@ struct ControlCenter {
     int hover = 0;
     int drag = 0;
     std::string wifi = "absent", wifiName, bt = "absent", btName, night = "absent";
-    time_t stamp = 0;
+    long long stamp = 0;
+    cairo_surface_t* shadow = nullptr;
     std::chrono::steady_clock::time_point nextPoll, lastSend;
     std::string signature;
     cairo_surface_t* cover = nullptr;
@@ -730,6 +740,8 @@ struct ControlCenter {
     double slide = 0;
     std::chrono::steady_clock::time_point slideAt{};
     CcRadio radio;
+    bool scanWifiOnOpen = false;
+    std::chrono::steady_clock::time_point nextScanFrame{};
     PopAnim anim;
     double along = -1;
     bool open() const { return surface != nullptr; }
@@ -1885,6 +1897,7 @@ struct App {
     PowerMenu power;
     bool onPower = false;
     ControlCenter cc;
+    CcRadioJobs wifiJobs, btJobs;
     bool onCc = false;
     wl_surface* catSurface = nullptr;
     zwlr_layer_surface_v1* catLayer = nullptr;

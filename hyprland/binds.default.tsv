@@ -44,15 +44,15 @@ Screenshots & Tools	CTRL + Print	exec	mkdir -p $(xdg-user-dir PICTURES)/Screensh
 Screenshots & Tools	SUPER + SHIFT + X	exec	pidof slurp || grim -g "$(slurp $SLURP_ARGS)" "/tmp/ocr_image.png" && tesseract "/tmp/ocr_image.png" stdout -l $(tesseract --list-langs | awk 'NR>1{print $1}' | tr '\\\\n' '+' | sed 's/\\\\+$/\\\\n/') | wl-copy && rm "/tmp/ocr_image.png"	Character recognition (OCR)		
 Screenshots & Tools	SUPER + SHIFT + C	exec	hyprpicker -a	Pick color		
 Screenshots & Tools	SUPER + SHIFT + ALT + mouse:273	exec	$HOME/.config/hypr/hyprland/scripts/ai/primary-buffer-query.sh	Generate AI summary for selected text		
-Media & Volume	XF86AudioRaiseVolume	exec	wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%+ -l 1.5	Volume up	lr	
-Media & Volume	XF86AudioLowerVolume	exec	wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-	Volume down	lr	
+Media & Volume	XF86AudioRaiseVolume	shell	volume up	Volume up	lr
+Media & Volume	XF86AudioLowerVolume	shell	volume down	Volume down	lr
 Media & Volume	XF86AudioMute	exec	wpctl set-mute @DEFAULT_SINK@ toggle	Toggle mute	l	
 Media & Volume	SUPER + SHIFT + M	exec	wpctl set-mute @DEFAULT_SINK@ toggle	Toggle mute	l	
 Media & Volume	SUPER + ALT + M	exec	wpctl set-mute @DEFAULT_SOURCE@ toggle	Toggle mic	l	
 Media & Volume	XF86AudioMicMute	exec	wpctl set-mute @DEFAULT_SOURCE@ toggle	Toggle mic (key)	lh	
 Media & Volume	ALT + XF86AudioMute	exec	wpctl set-mute @DEFAULT_SOURCE@ toggle	Toggle mic (alternate)	lh	
-Media & Volume	SUPER + mouse_up	exec	wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%+ -l 1.5	Volume up (scroll)		
-Media & Volume	SUPER + mouse_down	exec	wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-	Volume down (scroll)		
+Media & Volume	SUPER + mouse_up	shell	volume up	Volume up (scroll)
+Media & Volume	SUPER + mouse_down	shell	volume down	Volume down (scroll)
 Media & Volume	SUPER + SHIFT + N	exec	playerctl next || playerctl position `bc <<< "100 * $(playerctl metadata mpris:length) / 1000000 / 100"`	Next track	l	
 Media & Volume	SUPER + SHIFT + B	exec	playerctl previous	Previous track	l	
 Media & Volume	SUPER + SHIFT + P	exec	playerctl play-pause	Play/pause media	l	

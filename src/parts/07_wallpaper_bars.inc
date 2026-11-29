@@ -845,8 +845,12 @@ void applyConfig(App& app) {
         parseMusicLine(app, "");
     }
     {
-        static std::string lastOsdPos;
-        if (app.cfg.osdPosition != lastOsdPos) { lastOsdPos = app.cfg.osdPosition; closeOsd(app); }
+        static std::string lastOsdPos, lastVolumeOsdPos;
+        if (app.cfg.osdPosition != lastOsdPos || app.cfg.volumeOsdPosition != lastVolumeOsdPos) {
+            lastOsdPos = app.cfg.osdPosition;
+            lastVolumeOsdPos = app.cfg.volumeOsdPosition;
+            closeOsd(app);
+        }
     }
     barModulesSync(app);
     app.sel.modeTarget = app.cfg.colorMode == "dark" ? 1 : 0;

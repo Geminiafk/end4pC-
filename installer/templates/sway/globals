@@ -23,8 +23,8 @@ set {
     # Nightmode: the shell's night light toggle (wlsunset)
     $cmd_nightmode_toggle $HOME/.config/end4pC/scripts/cc.sh toggle night
 
-    $cmd_volume_lower "wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-"
-    $cmd_volume_raise "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 && wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 2%+"
+    $cmd_volume_lower "$end4pc 'volume down'"
+    $cmd_volume_raise "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 && $end4pc 'volume up'"
     $cmd_volume_mute "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
     $cmd_microphone_mute "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
 

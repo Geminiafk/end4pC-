@@ -211,7 +211,11 @@ bool startUPowerWatcher(UPowerWatch& w) {
     return true;
 }
 
-std::string volLimit(const App& app) { char b[16]; std::snprintf(b, sizeof b, "%.2f", app.cfg.volumeMax / 100.0); return b; }
+std::string volLimit(const App& app) {
+    const int pct = app.cfg.volumeMax;
+    const int fraction = pct % 100;
+    return std::to_string(pct / 100) + "." + (fraction < 10 ? "0" : "") + std::to_string(fraction);
+}
 std::string volStep(const App& app, bool down) { return std::to_string(app.cfg.volumeStep) + (down ? "%-" : "%+"); }
 // The user name of the account, and the name the person is shown with (src/identity.h): the display name, or the user name when there is none.
 std::string systemUserName() { const struct passwd* pw = getpwuid(getuid()); return pw && pw->pw_name ? pw->pw_name : "user"; }

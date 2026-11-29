@@ -30,7 +30,15 @@ end
 local numberKeys = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
 local keypadKeys = {87, 88, 89, 83, 84, 85, 79, 80, 81, 90}
 
+-- Existing user tables may still contain these two commands from the old defaults.
+-- Route those commands through the shell without changing the user's shortcuts.
+local legacyVolume = {
+    ["wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%+ -l 1.5"] = "volume up",
+    ["wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-"] = "volume down",
+}
+
 local function dispatcher(kind, arg)
+    if kind == "exec" and legacyVolume[arg] then kind, arg = "shell", legacyVolume[arg] end
     local E = vars.E
     if kind == "exec" then return hl.dsp.exec_cmd(expand(arg))
     elseif kind == "shell" then return hl.dsp.exec_cmd(E .. " '" .. arg .. "'")

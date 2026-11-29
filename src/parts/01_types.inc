@@ -378,6 +378,7 @@ struct Config {
     int conflictCheck = 1;  // 1: at the first start of a session, look for programs that conflict with the shell
     int notificationAppIcons = 0;  // 1: a notification without a picture shows its app's icon instead of a symbol
     std::string osdPosition = "right";
+    std::string volumeOsdPosition = "default";
     int osdTimeout = 2000;
     std::string barScreens;
     std::string widgetScreen;

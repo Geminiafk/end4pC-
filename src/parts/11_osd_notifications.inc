@@ -4,7 +4,15 @@ constexpr int kOsdBarW = 64, kOsdBarH = 232, kOsdShadowRoom = 20;
 constexpr int kOsdSurfW = kOsdBarW + 2 * kOsdShadowRoom, kOsdSurfH = kOsdBarH + 2 * kOsdShadowRoom;
 constexpr double kOsdGap = 4;
 
-bool osdHorizontal(const App& app) { return app.cfg.osdPosition == "top" || app.cfg.osdPosition == "bottom"; }
+bool hasVolumeOsdPosition(const App& app, int kind) {
+    return kind == OsdVolume && app.cfg.volumeOsdPosition != "default";
+}
+
+const std::string& osdPosition(const App& app, int kind) {
+    return hasVolumeOsdPosition(app, kind) ? app.cfg.volumeOsdPosition : app.cfg.osdPosition;
+}
+
+bool osdHorizontal(const std::string& position) { return position == "top" || position == "bottom"; }
 
 double osdLevel(const App& app, int kind) {
     if (kind == OsdBrightness) return std::clamp(app.brightness, 0, 100) / 100.0;
@@ -14,7 +22,8 @@ double osdLevel(const App& app, int kind) {
 void drawOsd(App& app) {
     Osd& o = app.osd;
     if (!o.open() || !o.configured) return;
-    const bool horiz = osdHorizontal(app);
+    const std::string& pos = osdPosition(app, o.kind);
+    const bool horiz = osdHorizontal(pos);
     const int W = horiz ? kOsdSurfH : kOsdSurfW, H = horiz ? kOsdSurfW : kOsdSurfH;
     hidpi::Frame hf;
     if (!hidpi::begin(hf, W, H, o.scale.factor(), "end4pC-osd")) return;
@@ -90,7 +99,6 @@ void drawOsd(App& app) {
     drawIcon(cr, icon, ix, iy, static_cast<int>(isz), app.color(onFill ? onFillName : "on_secondary_container"), true);
 
     {
-        const std::string& pos = app.cfg.osdPosition;
         const double rev = std::clamp(o.anim.reveal, 0.0, 1.0), dist = 36;
         const double dx = pos == "left" ? -dist : pos == "right" ? dist : 0, dy = pos == "top" ? -dist : pos == "bottom" ? dist : 0;
         if (rev > 0.001) popSlideEnd(cr, rev, dx, dy);
@@ -125,8 +133,8 @@ void onOsdClosed(void* d, zwlr_layer_surface_v1*) { closeOsd(*static_cast<App*>(
 const zwlr_layer_surface_v1_listener kOsdListener = {onOsdConfigure, onOsdClosed};
 
 void osdPlace(const App& app, Osd& o) {
-    const std::string& pos = app.cfg.osdPosition;
-    const bool horiz = osdHorizontal(app);
+    const std::string& pos = osdPosition(app, o.kind);
+    const bool horiz = osdHorizontal(pos);
     const uint32_t edge = pos == "left" ? ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT : pos == "top" ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
                         : pos == "bottom" ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     const int gap = std::max(0, app.cfg.frame + 16 + (app.cfg.barPosition == pos ? barSpan(app) : 0) - kOsdShadowRoom);
@@ -153,8 +161,9 @@ void tickOsd(App& app, std::chrono::steady_clock::time_point now) {
 bool islandLiveOsd(App& app, int kind);
 void islandLiveDnd(App& app, bool on);
 void showOsd(App& app, int kind) {
-    if (islandLiveOsd(app, kind)) return;
+    if (!hasVolumeOsdPosition(app, kind) && islandLiveOsd(app, kind)) return;
     Osd& o = app.osd;
+    if (o.open() && osdPosition(app, o.kind) != osdPosition(app, kind)) closeOsd(app);
     o.kind = kind;
     o.target = osdLevel(app, kind);
     o.hideAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(app.cfg.osdTimeout);

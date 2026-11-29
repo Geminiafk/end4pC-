@@ -591,8 +591,9 @@ std::vector<Page> makePages() {
         {Text, "worldClocks", "World clocks", "Time zones for the World tab of the clock popup, separated by commas: Europe/Madrid, Asia/Tokyo. Type - for none. The names are in /usr/share/zoneinfo."},
         {Split, "sys:timezone", "Time zone", "The time zone of the computer, for every app. It asks for your password. Type to search the list.", {}},
         {Toggle, "sys:ntp", "Set the time automatically", "Keeps the clock right from the internet (NTP). It asks for your password.", {}},
-        {Slider, "volumeMax", "Volume limit", "The loudest the volume can be set from the shell: the sliders, the wheel and the hot corner. Above 100% the sound can distort and hurt your ears.", {}, 30, 150, 5, "%"},
-        {Slider, "volumeStep", "Volume step", "How much one wheel notch changes the volume.", {}, 1, 10, 1, "%"},
+        {Slider, "volumeMax", "Volume limit", "The loudest the volume can be set by shell controls and volume shortcuts. Above 100% the sound can distort and hurt your ears.", {}, 30, 150, 5, "%"},
+        {Slider, "volumeStep", "Volume step", "How much the volume changes per key press or wheel notch.", {}, 1, 10, 1, "%"},
+        {Choice, "volumeOsdPosition", "Volume OSD position", "Choose a screen edge for the volume indicator, or follow the shared OSD and Dynamic Island behavior.", {{"default", "Follow OSD settings"}, {"left", "Left"}, {"right", "Right"}, {"top", "Top"}, {"bottom", "Bottom"}}},
         {Split, "sys:sink", "Output device", "Where the sound comes out.", {}},
         {Split, "sys:source", "Input device", "The microphone that apps use by default.", {}},
         {Toggle, "sys:micMute", "Mute the microphone", "Silences the default input for every app."},
@@ -908,6 +909,7 @@ void loadConfig() {
     g.val.insert({"animStyle", "boing"});
     g.val.insert({"animSpeed", "100"});
     g.val.insert({"osdPosition", "right"});
+    g.val.insert({"volumeOsdPosition", "default"});
     g.val.insert({"osdTimeout", "2000"});
     g.val.insert({"dock", "0"});
     g.val.insert({"dockAutoHide", "0"});

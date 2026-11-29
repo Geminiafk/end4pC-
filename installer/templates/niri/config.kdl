@@ -76,15 +76,15 @@ binds {
 
     // ───────────── Hardware ─────────────
 
-    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%+" "-l" "1.5"; }
-    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%-"; }
+    XF86AudioRaiseVolume allow-when-locked=true { spawn-sh "$HOME/.config/end4pC/build/end4pC 'volume up'"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn-sh "$HOME/.config/end4pC/build/end4pC 'volume down'"; }
     XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_SINK@" "toggle"; }
     Mod+Shift+M allow-when-locked=true hotkey-overlay-title="Toggle mute" { spawn "wpctl" "set-mute" "@DEFAULT_SINK@" "toggle"; }
     XF86AudioMicMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_SOURCE@" "toggle"; }
     Alt+XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_SOURCE@" "toggle"; }
     Mod+Alt+M allow-when-locked=true hotkey-overlay-title="Toggle mic" { spawn "wpctl" "set-mute" "@DEFAULT_SOURCE@" "toggle"; }
-    Mod+WheelScrollUp cooldown-ms=100 { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%+" "-l" "1.5"; }
-    Mod+WheelScrollDown cooldown-ms=100 { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%-"; }
+    Mod+WheelScrollUp cooldown-ms=100 { spawn-sh "$HOME/.config/end4pC/build/end4pC 'volume up'"; }
+    Mod+WheelScrollDown cooldown-ms=100 { spawn-sh "$HOME/.config/end4pC/build/end4pC 'volume down'"; }
 
     // Media
     Mod+Shift+N allow-when-locked=true hotkey-overlay-title="Next track" { spawn "playerctl" "next"; }

@@ -362,6 +362,7 @@ struct Config {
     int hotCornerWidth = 6, hotCornerHeight = 6, hotCornerVisible = 0, hotCornerHover = 0;  // the size of the corner regions, drawing them, and acting when the pointer enters (no click)
     std::string notificationPosition = "top_right";
     std::string notificationPanelPosition = "widget";
+    std::string controlCenterShortcutPosition = "end";  // where the control center opens from a key bind: end (right), start (left) or widget (under the avatar)
     int doNotDisturb = 0;
     int notificationTimeout = 4000;
     int mediaAlways = 0;

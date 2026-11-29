@@ -242,6 +242,7 @@ Config sanitized(Config c) {
     if (!validBarPopupPosition(c.mediaPopupPosition)) c.mediaPopupPosition = "center";
     if (!validBarPopupPosition(c.mediaClickPopupPosition)) c.mediaClickPopupPosition = "widget";
     if (!validBarPopupPosition(c.notificationPanelPosition)) c.notificationPanelPosition = "widget";
+    if (c.controlCenterShortcutPosition != "start" && c.controlCenterShortcutPosition != "widget") c.controlCenterShortcutPosition = "end";
     if (c.mediaHorizontalStyle != "compact") c.mediaHorizontalStyle = "classic";
     c.privacyAlways = std::clamp(c.privacyAlways, 0, 1);
     c.privacyMic = std::clamp(c.privacyMic, 0, 1);
@@ -577,6 +578,7 @@ bool loadConfig(App& app) {
         readStringKey(t, "lyricsProvider", next.lyricsProvider);
         readStringKey(t, "notificationPosition", next.notificationPosition);
         readStringKey(t, "notificationPanelPosition", next.notificationPanelPosition);
+        readStringKey(t, "controlCenterShortcutPosition", next.controlCenterShortcutPosition);
         for (int i = 0; i < kPrefixCount; i++) readStringKey(t, kPrefixKeys[i], next.prefixes[i]);
         if (const size_t lay = t.find("\"layout\""); lay != std::string::npos) {
             readStringArray(t, "left", next.layoutLeft, lay);
@@ -868,6 +870,7 @@ void saveConfig(const App& app) {
           << "  \"launcherFiles\": " << app.cfg.launcherFiles << ",\n"
           << "  \"notificationPosition\": \"" << app.cfg.notificationPosition << "\",\n"
           << "  \"notificationPanelPosition\": \"" << app.cfg.notificationPanelPosition << "\",\n"
+          << "  \"controlCenterShortcutPosition\": \"" << app.cfg.controlCenterShortcutPosition << "\",\n"
           << "  \"clock24\": " << app.cfg.clock24 << ",\n"
           << "  \"clockDate\": " << app.cfg.clockDate << ",\n"
           << "  \"workspaceApps\": " << app.cfg.workspaceApps << ",\n"
@@ -1210,6 +1213,9 @@ std::string setConfig(App& app, const std::string& key, const std::string& value
     } else if (key == "mediaPopupPosition" || key == "mediaClickPopupPosition" || key == "notificationPanelPosition") {
         if (!validBarPopupPosition(value)) return "value must be widget, start, center or end";
         (key == "mediaPopupPosition" ? next.mediaPopupPosition : key == "mediaClickPopupPosition" ? next.mediaClickPopupPosition : next.notificationPanelPosition) = value;
+    } else if (key == "controlCenterShortcutPosition") {
+        if (value != "end" && value != "start" && value != "widget") return "value must be end, start or widget";
+        next.controlCenterShortcutPosition = value;
     } else if (key == "mediaHorizontalStyle") {
         if (value != "classic" && value != "compact") return "value must be classic or compact";
         next.mediaHorizontalStyle = value;

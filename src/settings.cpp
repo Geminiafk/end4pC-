@@ -485,6 +485,8 @@ std::vector<Page> makePages() {
         {Split, "cornerTR", "Top right", "What a click in this corner opens.", {{"none", "Nothing"}, {"controlcenter", "Control center"}, {"media", "Player"}, {"wallpapers", "Wallpapers"}, {"launcher", "Launcher"}, {"overview", "Overview"}, {"notifications", "Notifications"}, {"power", "Power menu"}, {"lock", "Lock screen"}, {"settings", "Settings"}, {"tasks", "Task manager"}}},
         {Split, "cornerBL", "Bottom left", "What a click in this corner opens.", {{"none", "Nothing"}, {"controlcenter", "Control center"}, {"media", "Player"}, {"wallpapers", "Wallpapers"}, {"launcher", "Launcher"}, {"overview", "Overview"}, {"notifications", "Notifications"}, {"power", "Power menu"}, {"lock", "Lock screen"}, {"settings", "Settings"}, {"tasks", "Task manager"}}},
         {Split, "cornerBR", "Bottom right", "What a click in this corner opens.", {{"none", "Nothing"}, {"controlcenter", "Control center"}, {"media", "Player"}, {"wallpapers", "Wallpapers"}, {"launcher", "Launcher"}, {"overview", "Overview"}, {"notifications", "Notifications"}, {"power", "Power menu"}, {"lock", "Lock screen"}, {"settings", "Settings"}, {"tasks", "Task manager"}}},
+        {Choice, "controlCenterShortcutPosition", "Control center shortcut position", "Where the control center opens from a key bind or the command (a click on the avatar always opens it under the avatar). Right and Left are the sides of a horizontal bar. Under the avatar needs the Avatar widget in the bar.",
+         {{"end", "Right"}, {"start", "Left"}, {"widget", "Under the avatar"}}},
         {Toggle, "lockOnStart", "Lock on startup", "Show the lock screen when the shell starts with the session, so the desktop is not left open after an automatic login. Restarting the shell does not lock again.", {}},
         {Choice, "lockAnimation", "Lock animation", "How the lock screen comes in and goes out. Split: two halves slide in from the top and bottom (or from the sides) and meet in the middle. Shape: the shape of the centered wallpaper grows from the center until it fills the screen, and shrinks back when you unlock. Zoom: the lock screen settles from a bigger picture with a small rebound, fading in over the desktop.", {{"none", "None"}, {"split_h", "Split top and bottom"}, {"split_v", "Split sides"}, {"shape", "Shape"}, {"zoom", "Zoom"}}},
         {Toggle, "unlockKeyring", "Unlock the keyring", "When you unlock the lock screen, also unlock the password keyring (gnome-keyring) with the same password, so apps do not ask for it again. Your API keys for the online wallpapers live there.", {}},
@@ -676,7 +678,7 @@ std::vector<Page> makePages() {
         else if (pg.name == "Niri") sections(pg, {{"niri:gaps", "Layout"}, {"niri:radius", "Windows"}, {"niri:follow", "Behavior"}, {"niri:repeatDelay", "Input"}, {"niriReset", "Reset"}});
         else if (pg.name == "Desktop") sections(pg, {{"wallpaperTransition", "Wallpaper"}, {"centeredWallpaper", "Centered wallpaper"}, {"collage", "Multiple wallpapers"}, {"wcards", "Widgets"}, {"cookieSides", "Cookie clock"}, {"deskVizStyle", "Visualizer"}, {"customTextFont", "Text"}});
         else if (pg.name == "System") sections(pg, {{"sys:cursor", "Cursor"}, {"sys:icons", "Icons"}, {"sys:font", "Fonts"}, {"sys:app:browser", "Default Apps"}, {"screenshotDir", "Capture"}, {"doNotDisturb", "Notifications"}, {"periphSummary", "Devices"}});
-        else if (pg.name == "Interface") sections(pg, {{"animEnabled", "Animations"}, {"hotCorners", "Hot Corners"}, {"lockOnStart", "Lock screen"}, {"dock", "Dock"}, {"osdPosition", "OSD"}, {"overviewLive", "Overview"}, {"switcherStyle", "Window switcher"}, {"magnifier", "Accessibility"}});
+        else if (pg.name == "Interface") sections(pg, {{"animEnabled", "Animations"}, {"hotCorners", "Hot Corners"}, {"controlCenterShortcutPosition", "Control center"}, {"lockOnStart", "Lock screen"}, {"dock", "Dock"}, {"osdPosition", "OSD"}, {"overviewLive", "Overview"}, {"switcherStyle", "Window switcher"}, {"magnifier", "Accessibility"}});
         else if (pg.name == "Services") sections(pg, {{"weatherUnit", "Weather"}, {"updatesEnable", "Updates"}, {"lyricsProvider", "Lyrics"}, {"webappAdd", "Webapps"}, {"searchEngine", "Search"}, {"scoreOdds", "Score"}});
         // Every dropdown of System and the font of the shell has the same width: it must not depend on the options, which arrive later (the list of installed
         // fonts is read when the page opens), or the button grows when they do.
@@ -863,6 +865,7 @@ void loadConfig() {
     g.val.insert({"mediaPopupPosition", "center"});
     g.val.insert({"mediaClickPopupPosition", "widget"});
     g.val.insert({"notificationPanelPosition", "widget"});
+    g.val.insert({"controlCenterShortcutPosition", "end"});
     g.val.insert({"aiCodexPercent", "used"});
     g.val.insert({"aiCodexWindow", "5h"});
     g.val.insert({"lyricsProvider", "auto"});
@@ -2387,6 +2390,15 @@ void rebuildRuleRows() {
             r.opts.clear();
             std::set<std::string> seen;
             for (const auto& w : g_openWindows) if (seen.insert(w.first).second) r.opts.push_back({w.first, w.first});
+            {  // the programs of the shell that are installed, open or not (their windows have the class end4pC-<name>)
+                char exe[4096];
+                const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+                const std::string dir = n > 0 ? std::string(exe, static_cast<size_t>(n)).substr(0, std::string(exe, static_cast<size_t>(n)).rfind('/') + 1) : "";
+                for (const char* name : {"play3r", "fil3s", "t3xt", "imag3s", "vid3os"}) {
+                    const std::string cls = std::string("end4pC-") + name;
+                    if (!dir.empty() && access((dir + cls).c_str(), X_OK) == 0 && seen.insert(cls).second) r.opts.push_back({cls, cls});
+                }
+            }
             std::sort(r.opts.begin(), r.opts.end());
         }
         Opts wsOpts = {{"0", "Any"}}, monOpts = {{"-", "Any"}};
@@ -2809,8 +2821,15 @@ void drawAbout(cairo_t* cr, double scroll, bool live, bool hotTile, bool hotDots
     }
 }
 
+// Is the widget in the bar that is on screen? (The settings of a widget only show for the layout of the bar in use: the horizontal one for a top or
+// bottom bar, the vertical one for a left or right bar; the other layout is only edited, it is not what you see.)
 bool moduleUsed(const std::string& id) {
-    for (const auto& l : g.lay) if (std::find(l.begin(), l.end(), id) != l.end()) return true;
+    const bool barIsSide = g.val["barPosition"] == "left" || g.val["barPosition"] == "right";
+    const bool editingSide = g.val["layoutFor"] == "v";
+    if (barIsSide == editingSide) {
+        for (const auto& l : g.lay) if (std::find(l.begin(), l.end(), id) != l.end()) return true;
+        return false;
+    }
     return g.otherLayout.find("\"" + id + "\"") != std::string::npos;
 }
 bool rowAvailable(const Row& r) {

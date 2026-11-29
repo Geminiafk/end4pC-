@@ -851,6 +851,8 @@ void openCapture(App& app, bool record, int autoAct) {
     std::filesystem::create_directories(capCacheDir());
     const std::string shot = capCacheDir() + "/capture-shot.png";
     unlink(shot.c_str());
+    const std::string windowMonitor = app.cfg.screenshotWindows && !record && !autoAct && wmKind() == Wm::Hyprland
+        ? capWindowMonitor(mon) : "";
     captureArgv({"grim", "-o", mon, shot});
     GdkPixbuf* pb = gdk_pixbuf_new_from_file(shot.c_str(), nullptr);
     if (!pb) { runDetached({"notify-send", "-a", "end4pC", "Screenshot", "The screen could not be captured (is grim installed?)"}); return; }
@@ -866,7 +868,7 @@ void openCapture(App& app, bool record, int autoAct) {
     c.shot = surfaceFromPixbuf(pb);
     g_object_unref(pb);
     c.shotFile = shot;
-    capLoadWindows(c, app.cfg.screenshotWindows);
+    capLoadWindows(c, windowMonitor);
     c.surface = wl_compositor_create_surface(app.compositor);
     attachScale(app, c.scale, c.surface, [&app] { captureRedraw(app); });
     wl_output* output = nullptr;

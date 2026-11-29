@@ -3,8 +3,9 @@
 
 claude: tokens used in the current 5 hour window (from ~/.claude), and how many sessions are open now.
 codex:  the account limits Codex itself reported last (from ~/.codex), already as a fraction.
-Arguments: "claude", "codex" (default: both). --reset-credits also reads the
-Codex reset balance through the signed-in Codex app server.
+Arguments: "claude", "codex" (default: both). Nothing is sent anywhere, except with --reset-credits
+(the "Codex resets" switch in Settings, off by default): that also asks the signed-in Codex app server,
+over the network and with your own login, for the reset balance.
 """
 import glob
 import json

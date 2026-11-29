@@ -45,7 +45,7 @@ void aiLoop() {
 }
 
 void aiSvcWant(const App& app, bool want) {
-    const bool wantResets = want && app.cfg.aiCodex;
+    const bool wantResets = want && app.cfg.aiCodex && app.cfg.aiCodexResets;
     if (g_aiResetsWanted.exchange(wantResets) != wantResets) g_aiRefresh = true;
     if (want && !g_aiStarted.exchange(true)) {
         g_aiScript = assetsDir() + "/../scripts/ai-usage.py";
@@ -91,7 +91,9 @@ bool barModulesRead(App& app) {
     for (int k = 0; k < 2; k++) updateAi(app.barAi[k], ai[k], k == 1);
     updateAi(app.codexWeekly, weekly, true);
     std::string resets;
-    if (wsScalar(x, "availableResets", resets)) {
+    if (!app.cfg.aiCodexResets) {  // switched off: what was known is forgotten
+        if (app.codexAvailableResets != -1 || !app.codexResetExpiries.empty()) { app.codexAvailableResets = -1; app.codexResetExpiries.clear(); changed = true; }
+    } else if (wsScalar(x, "availableResets", resets)) {
         const int count = !resets.empty() && resets.find_first_not_of("0123456789") == std::string::npos ? std::atoi(resets.c_str()) : -1;
         std::vector<long long> expiries;
         for (const std::string& value : wsArray(x, "resetExpiries"))

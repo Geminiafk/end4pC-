@@ -97,6 +97,7 @@
   "dividerStyle": "dot",
   "aiClaude": 1,
   "aiCodex": 0,
+  "aiCodexResets": 0,
   "aiCodexPercent": "used",
   "aiCodexWindow": "5h",
   "aiTokenLimit": 1000,

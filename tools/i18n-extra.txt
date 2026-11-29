@@ -337,3 +337,5 @@ e.g.
 W
 D
 L
+reset available
+resets available

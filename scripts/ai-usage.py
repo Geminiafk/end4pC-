@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""What the "AI usage" bar module shows: one JSON line, read from the files the tools leave on this machine.
+"""What the "AI usage" bar module shows: one JSON line.
 
 claude: tokens used in the current 5 hour window (from ~/.claude), and how many sessions are open now.
 codex:  the account limits Codex itself reported last (from ~/.codex), already as a fraction.
-Nothing is sent anywhere and no key is needed. Arguments: "claude", "codex" (default: both).
+Arguments: "claude", "codex" (default: both). --reset-credits also reads the
+Codex reset balance through the signed-in Codex app server.
 """
 import glob
 import json
 import os
+import select
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -108,8 +111,82 @@ def codex():
             "weeklyPercentage": pct(secondary), "weeklyResetsAt": secondary.get("resets_at") or 0}
 
 
+def codex_reset_balance():
+    # Use the CLI's read-only account method. Never open or export its credentials.
+    try:
+        with subprocess.Popen(
+            ["codex", "app-server", "--listen", "stdio://"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            bufsize=0,
+        ) as server:
+            try:
+                deadline = time.monotonic() + 8
+                pending = b""
+
+                def send(message):
+                    server.stdin.write(json.dumps(message).encode() + b"\n")
+
+                def response(request_id):
+                    nonlocal pending
+                    while time.monotonic() < deadline:
+                        if b"\n" in pending:
+                            line, pending = pending.split(b"\n", 1)
+                            try:
+                                message = json.loads(line)
+                            except ValueError:
+                                continue
+                            if isinstance(message, dict) and message.get("id") == request_id:
+                                return message.get("result")
+                            continue
+                        until = max(0, deadline - time.monotonic())
+                        if not select.select([server.stdout], [], [], until)[0]:
+                            break
+                        data = os.read(server.stdout.fileno(), 4096)
+                        if not data or len(pending) + len(data) > 1024 * 1024:
+                            break
+                        pending += data
+                    return None
+
+                send({"id": 1, "method": "initialize", "params": {
+                    "clientInfo": {"name": "end4pc", "title": "end4pC", "version": "1"},
+                }})
+                if response(1) is None:
+                    return None
+                send({"method": "initialized"})
+                send({"id": 2, "method": "account/rateLimits/read"})
+                result = response(2)
+                summary = result.get("rateLimitResetCredits") if isinstance(result, dict) else None
+                count = summary.get("availableCount") if isinstance(summary, dict) else None
+                if type(count) is not int or not 0 <= count <= 2**31 - 1:
+                    return None
+                expiries = []
+                credits = summary.get("credits")
+                if isinstance(credits, list):
+                    for credit in credits:
+                        if not isinstance(credit, dict) or credit.get("status") != "available":
+                            continue
+                        expiry = credit.get("expiresAt", -1)
+                        if expiry is None:
+                            expiries.append(0)
+                        elif type(expiry) is int and 0 < expiry <= 253402300799:
+                            expiries.append(expiry)
+                        else:
+                            expiries.append(-1)
+                    expiries.sort(key=lambda expiry: (expiry <= 0, expiry))
+                return count, expiries[:count]
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+    except (OSError, ValueError):
+        return None
+
+
 if __name__ == "__main__":
-    want = sys.argv[1:] or ["claude", "codex"]
+    reset_credits = "--reset-credits" in sys.argv[1:]
+    want = [arg for arg in sys.argv[1:] if arg != "--reset-credits"] or ["claude", "codex"]
     out = {}
     for name, fn in (("claude", claude), ("codex", codex)):
         if name in want:
@@ -117,4 +194,7 @@ if __name__ == "__main__":
                 out[name] = fn()  # One failing provider must not stop the others
             except Exception:
                 out[name] = {"available": False}
+    if reset_credits and "codex" in out:
+        balance = codex_reset_balance()
+        out["codex"]["availableResets"], out["codex"]["resetExpiries"] = balance if balance is not None else (None, [])
     print(json.dumps(out, separators=(",", ":")))

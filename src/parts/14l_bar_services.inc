@@ -2,13 +2,13 @@
 std::mutex g_aiMx;
 std::string g_aiJson;
 std::atomic<uint64_t> g_aiVersion{0};
-std::atomic<bool> g_aiWanted{false}, g_aiStarted{false}, g_aiRefresh{false};
+std::atomic<bool> g_aiWanted{false}, g_aiStarted{false}, g_aiRefresh{false}, g_aiResetsWanted{false};
 std::string g_aiScript;
 uint64_t g_aiSeen = 0;
 
-std::string aiRun() {
+std::string aiRun(bool readResets) {
     std::string out;
-    FILE* p = popen(("python3 '" + g_aiScript + "' 2>/dev/null").c_str(), "r");
+    FILE* p = popen(("python3 '" + g_aiScript + (readResets ? "' --reset-credits" : "'") + " 2>/dev/null").c_str(), "r");
     if (!p) return out;
     char buf[1024];
     size_t n;
@@ -18,9 +18,16 @@ std::string aiRun() {
 }
 
 void aiLoop() {
+    using Clock = std::chrono::steady_clock;
+    auto nextResetRead = Clock::time_point{};
     for (;;) {
         if (g_aiWanted.load()) {
-            const std::string out = aiRun();
+            const bool wantResets = g_aiResetsWanted.load();
+            const auto now = Clock::now();
+            if (!wantResets) nextResetRead = {};
+            const bool readResets = wantResets && now >= nextResetRead;
+            if (readResets) nextResetRead = now + std::chrono::minutes(5);
+            const std::string out = aiRun(readResets);
             if (!out.empty()) {
                 {
                     std::lock_guard<std::mutex> lk(g_aiMx);
@@ -38,6 +45,8 @@ void aiLoop() {
 }
 
 void aiSvcWant(const App& app, bool want) {
+    const bool wantResets = want && app.cfg.aiCodex;
+    if (g_aiResetsWanted.exchange(wantResets) != wantResets) g_aiRefresh = true;
     if (want && !g_aiStarted.exchange(true)) {
         g_aiScript = assetsDir() + "/../scripts/ai-usage.py";
         g_aiWanted = true;
@@ -45,7 +54,6 @@ void aiSvcWant(const App& app, bool want) {
     }
     if (want && !g_aiWanted.exchange(true)) g_aiRefresh = true;
     if (!want) g_aiWanted = false;
-    (void)app;
 }
 
 bool barModulesRead(App& app) {
@@ -82,6 +90,18 @@ bool barModulesRead(App& app) {
     };
     for (int k = 0; k < 2; k++) updateAi(app.barAi[k], ai[k], k == 1);
     updateAi(app.codexWeekly, weekly, true);
+    std::string resets;
+    if (wsScalar(x, "availableResets", resets)) {
+        const int count = !resets.empty() && resets.find_first_not_of("0123456789") == std::string::npos ? std::atoi(resets.c_str()) : -1;
+        std::vector<long long> expiries;
+        for (const std::string& value : wsArray(x, "resetExpiries"))
+            expiries.push_back(std::strtoll(value.c_str(), nullptr, 10));
+        if (app.codexAvailableResets != count || app.codexResetExpiries != expiries) {
+            app.codexAvailableResets = count;
+            app.codexResetExpiries = std::move(expiries);
+            changed = true;
+        }
+    }
     if (changed) measureBarModules(app);
     return changed;
 }

@@ -5,7 +5,7 @@ inline double clkCardH(const ClockPanel& P) { return P.cardH > 0 ? P.cardH : kCl
 constexpr int kClkSurfW = static_cast<int>(kClkW + 2 * kClkRoom), kClkSurfH = static_cast<int>(kClkH + 2 * kClkRoom);
 constexpr int kClkMaxZones = 4, kClkMaxResults = 5;
 
-enum ClkId { ClkTab = 1, ClkPrev = 10, ClkNext = 11, ClkToday = 12, ClkTimerGo = 20, ClkTimerReset = 21, ClkFab = 40, ClkBack = 41, ClkProfile = 45, ClkWxReload = 48, ClkTasks = 49, ClkStyle = 400, ClkDivSlider = 440, ClkLayout = 300, ClkLayoutRemove = 320, ClkLayoutPick = 340, ClkRemove = 50, ClkRow = 60, ClkZone = 200, ClkPreset = 30, ClkDay = 100 };
+enum ClkId { ClkTab = 1, ClkPrev = 10, ClkNext = 11, ClkToday = 12, ClkTimerGo = 20, ClkTimerReset = 21, ClkFab = 40, ClkBack = 41, ClkProfile = 45, ClkWxReload = 48, ClkTasks = 49, ClkCodexResets = 480, ClkStyle = 400, ClkDivSlider = 440, ClkLayout = 300, ClkLayoutRemove = 320, ClkLayoutPick = 340, ClkRemove = 50, ClkRow = 60, ClkZone = 200, ClkPreset = 30, ClkDay = 100 };
 constexpr int kClkPresets[4] = {15, 25, 45, 60};
 
 std::tm clkLocalTm(time_t t = std::time(nullptr)) {
@@ -682,13 +682,41 @@ int clkAiKindOfTab(const App& app, int tab) {
 }
 int clkAiKind(const App& app, const ClockPanel& P) { return clkAiKindOfTab(app, P.tab); }
 
+bool clkCodexWarning(const App::BarAi& usage) { return usage.seen && usage.pct >= 0.7; }
+constexpr int kCodexResetVisibleRows = 5;
+constexpr double kCodexResetRowH = 27;
+
+double clkCodexFooterTop(const App& app) {
+    return clkCodexWarning(app.barAi[1]) || clkCodexWarning(app.codexWeekly) ? 173 : 146;
+}
+
+double clkCodexHeroHeight(const App& app, const ClockPanel& panel) {
+    const double footer = clkCodexFooterTop(app);
+    if (app.codexAvailableResets < 0) return footer;
+    if (!panel.codexResetsExpanded || app.codexAvailableResets == 0) return footer + 46;
+    const int rows = std::clamp(static_cast<int>(app.codexResetExpiries.size()), 1, kCodexResetVisibleRows);
+    return footer + 46 + rows * kCodexResetRowH;
+}
+
+std::string clkCodexExpiry(const App& app, long long timestamp) {
+    if (timestamp == 0) return i18n::tr("No expiry");
+    if (timestamp < 0) return i18n::tr("Expiry unavailable");
+    const auto time = static_cast<std::time_t>(timestamp);
+    std::tm local{};
+    if (!localtime_r(&time, &local)) return i18n::tr("Expiry unavailable");
+    char date[96]{};
+    if (!std::strftime(date, sizeof date, app.cfg.clock24 ? "%x %H:%M" : "%x %I:%M %p", &local))
+        return i18n::tr("Expiry unavailable");
+    return date;
+}
+
 void clkCodexSummary(ClkCtx& X, double x, double y) {
     cairo_t* cr = X.cr;
     const auto& primary = X.app.barAi[1];
     const auto& weekly = X.app.codexWeekly;
     const double w = kClkW - 2 * kClkPad, track = (w - 52) / 2;
     const Color ink = X.app.color("on_primary_container");
-    roundedRect(cr, x, y, w, kClkHeroH, 24);
+    roundedRect(cr, x, y, w, clkCodexHeroHeight(X.app, X.P), 24);
     setSource(cr, X.app.color("primary_container"));
     cairo_fill(cr);
     X.literal(std::string("Codex · ") + i18n::tr("Account limit"), 14, true, x + 20, y + 26, ink);
@@ -717,13 +745,53 @@ void clkCodexSummary(ClkCtx& X, double x, double y) {
             cairo_stroke(cr);
         }
         const long long reset = usage.resetsAt - static_cast<long long>(std::time(nullptr));
-        if (usage.seen && usage.pct >= 0.7)
+        const bool warning = clkCodexWarning(usage);
+        if (warning)
             X.text(usage.pct >= 0.9 ? "Near limit" : "High", 13, true, left, y + 124, ink);
         if (usage.seen && reset > 0)
-            X.literal(std::string(i18n::tr("resets in")) + " " + clkDuration(reset), 12, false, left, y + 149, ink);
+            X.literal(std::string(i18n::tr("resets in")) + " " + clkDuration(reset), 12, false, left, y + (warning ? 149 : 122), ink);
     };
     window(primary, "5h", x + 20);
     window(weekly, "Weekly", x + 32 + track);
+    if (const int count = X.app.codexAvailableResets; count >= 0) {
+        const double footer = y + clkCodexFooterTop(X.app);
+        const char* label = i18n::tr(count == 1 ? "reset available" : "resets available");
+        setSource(cr, ink, 0.18);
+        cairo_rectangle(cr, x + 20, footer, w - 40, 1);
+        cairo_fill(cr);
+        if (count > 0) {
+            X.hit(ClkCodexResets, x + 12, footer + 5, w - 24, 35);
+            if (X.hot(ClkCodexResets)) {
+                roundedRect(cr, x + 12, footer + 5, w - 24, 35, 12);
+                setSource(cr, ink, 0.10);
+                cairo_fill(cr);
+            }
+            drawIcon(cr, X.P.codexResetsExpanded ? "alt-arrow-up" : "alt-arrow-down",
+                     x + w - 38, footer + 14, 18, ink, false);
+        }
+        drawIcon(cr, "refresh", x + 20, footer + 14, 16, ink, false);
+        X.literal(std::to_string(count) + " " + label, 13, true, x + 44, footer + 22, ink);
+        if (count > 0 && X.P.codexResetsExpanded) {
+            const auto& expiries = X.app.codexResetExpiries;
+            const int total = static_cast<int>(expiries.size());
+            const int first = std::clamp(X.P.codexResetScroll, 0, std::max(0, total - kCodexResetVisibleRows));
+            const int end = std::min(total, first + kCodexResetVisibleRows);
+            const double top = footer + 42;
+            if (total == 0) X.text(i18n::tr("Reset details unavailable"), 12, false, x + 20, top + 13, ink, 0.8);
+            for (int i = first; i < end; ++i) {
+                const double cy = top + (i - first + 0.5) * kCodexResetRowH;
+                X.literal(std::string(i18n::tr("Reset")) + " " + std::to_string(i + 1), 12, false, x + 20, cy, ink, 0.8);
+                X.literal(clkCodexExpiry(X.app, expiries[i]), 12, true, x + 120, cy, ink, 1, w - 145, 2);
+            }
+            if (total > kCodexResetVisibleRows) {
+                const double h = kCodexResetVisibleRows * kCodexResetRowH;
+                const double thumb = h * kCodexResetVisibleRows / total;
+                setSource(cr, ink, 0.52);
+                roundedRect(cr, x + w - 15, top + (h - thumb) * first / (total - kCodexResetVisibleRows), 3, thumb, 1.5);
+                cairo_fill(cr);
+            }
+        }
+    }
 }
 
 void clkAiHero(ClkCtx& X, double x, double y, int kind) {
@@ -1268,7 +1336,7 @@ double clkStyleH(const App& app, const ClockPanel& P) {
 double clkWantedH(const App& app, const ClockPanel& P) {
     if (P.kind == 6) return clkStyleH(app, P);
     if (P.kind == 2 && clkAiKind(app, P) == 1)
-        return 2 * kClkPad + kClkHeroH + (aiShown(app).size() > 1 ? kClkGap + kClkTabsH : 0);
+        return 2 * kClkPad + clkCodexHeroHeight(app, P) + (aiShown(app).size() > 1 ? kClkGap + kClkTabsH : 0);
     if (P.kind != 5) return 0;
     if (P.adding) {
         const int rows = std::clamp(static_cast<int>(kbdMatches(app, P.query).size()), 1, kKbdPickFit);
@@ -1483,7 +1551,8 @@ void clkPaintCard(ClkCtx& X) {
     else if (P.kind == 5) clkKbdHero(X, kClkPad, kClkPad);
     else if (P.kind == 2) clkAiHero(X, kClkPad, kClkPad, aiKind);
     else clkHero(X, kClkPad, kClkPad, tm);
-    const double tabsY = kClkPad + kClkHeroH + kClkGap, bodyW = kClkW - 2 * kClkPad;
+    const double heroH = P.kind == 2 && aiKind == 1 ? clkCodexHeroHeight(X.app, X.P) : kClkHeroH;
+    const double tabsY = kClkPad + heroH + kClkGap, bodyW = kClkW - 2 * kClkPad;
     const bool noTabs = P.kind == 4 || P.kind == 5 || (P.kind == 2 && aiShown(X.app).size() < 2);
     const double bodyY = noTabs ? tabsY : tabsY + kClkTabsH + kClkGap, bodyH = noTabs ? kClkBodyH + kClkTabsH + kClkGap : kClkBodyH;
     if (!noTabs) clkTabs(X, kClkPad, tabsY);
@@ -1680,7 +1749,9 @@ void openClockPanel(App& app, Bar* bar, int kind = 0, int provider = 0, const st
     if (vert) {
         const double along2 = clkCardH(P);
         // Leave room for the taller Claude panel when both providers can be selected.
-        const double maxHeight = kind == 2 && aiShown(app).size() > 1 ? kClkH : along2;
+        const double maxHeight = kind == 2
+            ? (aiShown(app).size() > 1 ? kClkH : along2 + kCodexResetVisibleRows * kCodexResetRowH)
+            : along2;
         const double top = std::clamp(centre - along2 / 2, inset, std::max(inset, screenLen - inset - maxHeight));
         P.anchor = std::clamp(centre - top, 36.0, along2 - 36.0);
         P.cardX = static_cast<int>(room);
@@ -1849,6 +1920,7 @@ void clockPanelClick(App& app) {
     else if (id == ClkToday) { const std::tm n = clkLocalTm(); P.year = n.tm_year + 1900; P.month = n.tm_mon; }
     else if (id == ClkFab) { P.adding = true; P.query.clear(); P.pick = 0; }
     else if (id == ClkBack) P.adding = false;
+    else if (id == ClkCodexResets) { P.codexResetsExpanded = !P.codexResetsExpanded; P.codexResetScroll = 0; }
     else if (id >= ClkRemove && id < ClkRemove + kClkMaxZones) {
         std::vector<std::string> zones = clkZones(app.cfg);
         if (id - ClkRemove < static_cast<int>(zones.size())) zones.erase(zones.begin() + (id - ClkRemove));
@@ -1908,6 +1980,14 @@ void clockPanelClick(App& app) {
 
 void clockPanelScroll(App& app, int dir) {
     ClockPanel& P = app.clockP;
+    if (P.kind == 2) {
+        if (clkAiKind(app, P) == 1 && P.codexResetsExpanded) {
+            const int limit = std::max(0, static_cast<int>(app.codexResetExpiries.size()) - kCodexResetVisibleRows);
+            P.codexResetScroll = std::clamp(P.codexResetScroll + (dir > 0 ? 1 : -1), 0, limit);
+            drawClockPanel(app);
+        }
+        return;
+    }
     if (P.tab != 0) return;
     clkShiftMonth(P, dir);
     drawClockPanel(app);

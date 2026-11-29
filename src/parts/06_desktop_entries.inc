@@ -1344,6 +1344,31 @@ double aiPillContent(cairo_t* cr, const App& app, PangoLayout* layout, double x,
     }
     return ic + gap + tw;
 }
+std::string codexResetBadgeText(const App& app) {
+    if (app.codexAvailableResets <= 0) return "";
+    return app.codexAvailableResets > 99 ? "99+" : std::to_string(app.codexAvailableResets);
+}
+
+void codexResetBubble(cairo_t* cr, const App& app, PangoLayout* layout, double cx, double cy) {
+    const std::string label = codexResetBadgeText(app);
+    if (label.empty()) return;
+    PangoFontDescription* font = pango_font_description_from_string("Sans Bold");
+    pango_font_description_set_absolute_size(font, 8 * PANGO_SCALE);
+    pango_layout_set_font_description(layout, font);
+    pango_font_description_free(font);
+    pango_layout_set_text(layout, label.c_str(), -1);
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(layout, &tw, &th);
+    constexpr double height = 13;
+    const double width = std::max(height, tw + 5.0);
+    roundedRect(cr, cx - width / 2, cy - height / 2, width, height, height / 2);
+    setSource(cr, app.color("error"));
+    cairo_fill(cr);
+    setSource(cr, app.color("on_error"));
+    cairo_move_to(cr, cx - tw / 2.0, cy - th / 2.0);
+    pango_cairo_show_layout(cr, layout);
+}
+
 double aiBarPaint(cairo_t* cr, const App& app, PangoLayout* layout, double x, double cy, int hotKind = -1, double* firstW = nullptr) {
     const std::string style = widgetStyle(app, "aiusage");
     const bool framed = framedStyle(style), m3 = style == "m3";
@@ -1362,15 +1387,24 @@ double aiBarPaint(cairo_t* cr, const App& app, PangoLayout* layout, double x, do
     for (size_t i = 0; i < shown.size(); i++) {
         const int kind = shown[i];
         if (i > 0) w += sep;
-        const double pillW = aiPillContent(nullptr, app, layout, 0, cy, kind, style, Color{}) + 2 * pad;
+        const double contentW = aiPillContent(nullptr, app, layout, 0, cy, kind, style, Color{});
+        const bool bubble = kind == 1 && app.codexAvailableResets > 0;
+        const double pillW = contentW + (bubble && style == "text" ? 24 : 0) + 2 * pad;
         if (cr) {
             Color ink = m3 ? aiM3Color(app, kind) : aiBarColor(app, kind);
             if (framed) {
                 ink = styleFrame(cr, app, style, x + w, cy - kQuickBox / 2, pillW, kQuickBox, hotKind == kind);
                 if (kind == 0 && aiBarUsage(app, kind).pct >= 0.9 && aiBarUsage(app, kind).seen && style != "badge" && style != "tonal") ink = app.color("error");
             }
+            pango_layout_set_font_description(layout, f);
             aiPillContent(cr, app, layout, x + w + pad, cy, kind, style, aiAlertInk(app, kind, ink));
+            if (bubble) {
+                const double iconRight = style == "ring" ? 21 : 15;
+                const double bx = style == "text" ? contentW + 12 : iconRight;
+                codexResetBubble(cr, app, layout, x + w + pad + bx, cy - (style == "text" ? 0 : 10));
+            }
         }
+        pango_layout_set_font_description(layout, f);
         w += pillW;
         if (i == 0 && firstW) *firstW = w + sep / 2.0;
     }
@@ -1661,6 +1695,7 @@ void aiSidePaint(cairo_t* cr, const App& app, PangoLayout* layout, const Rect& r
     setSource(cr, ink);
     cairo_move_to(cr, r.x + (r.w - tw) / 2.0, r.y + 24);
     pango_cairo_show_layout(cr, layout);
+    if (kind == 1) codexResetBubble(cr, app, layout, r.x + r.w / 2 + 10, r.y + 6);
     pango_font_description_free(f);
 }
 void drawSideM3(cairo_t* cr, const App& app, Hit id, const Rect& r) {

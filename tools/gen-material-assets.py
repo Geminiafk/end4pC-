@@ -28,6 +28,15 @@ FONT = "/usr/share/fonts/ttf-material-symbols-variable/MaterialSymbolsRounded[FI
 
 # Solar name (as the code asks for it) -> Material Symbols name.
 MAP = {
+    # the programs of their own (Play3r, Fil3s, T3xt, Imag3s, Vid3os, Softwar3) and the Score tab
+    "add-folder": "create_new_folder", "album": "album", "archive-down": "unarchive", "archive-down-minimlistic": "unarchive", "archive-up": "archive",
+    "arrow-right": "arrow_forward", "bag-smile": "shopping_bag", "bookmark": "bookmark", "clipboard-add": "content_paste", "clipboard-text": "content_paste",
+    "code-file": "code", "document-add": "note_add", "document-text": "description", "documents": "article", "file": "draft", "file-text": "description",
+    "flip-horizontal": "flip", "forward": "drive_file_move", "gallery-edit": "photo_filter", "home-smile": "home", "music-note-slider": "music_note",
+    "play-stream": "smart_display", "question-circle": "help", "quit-full-screen": "fullscreen_exit", "sidebar-minimalistic": "view_sidebar",
+    "sort-from-bottom-to-top": "north", "sort-from-top-to-bottom": "south", "subtitles": "subtitles", "trash-bin-2": "delete", "trash-bin-trash": "delete",
+    "video-frame-replace": "video_settings", "videocamera": "videocam",
+    "bill-check": "task_alt", "bill-list": "receipt_long", "cup-first": "emoji_events", "football": "sports_soccer", "magic-stick": "auto_fix_high", "minus-circle": "remove_circle",
     "add-circle": "add_circle", "alarm": "alarm",
     "alt-arrow-down": "keyboard_arrow_down", "alt-arrow-left": "keyboard_arrow_left",
     "alt-arrow-right": "keyboard_arrow_right", "alt-arrow-up": "keyboard_arrow_up",
@@ -99,7 +108,7 @@ MAP = {
 def used_names():
     """Every string in the sources that is an icon the shell can draw: a Solar file name or a name of the icon map."""
     files = []
-    for pattern in ("src/parts/*.inc", "src/*.cpp", "src/*.h", "src/*.inc", "src/tools/*"):
+    for pattern in ("src/parts/*.inc", "src/*.cpp", "src/*.h", "src/*.inc", "src/tools/*", "src/files/*", "src/editor/*", "src/images/*", "src/video/*", "src/software/*", "src/player/*", "src/gui/*"):
         files += glob.glob(f"{ROOT}/{pattern}")
     lits = set()
     for f in files:

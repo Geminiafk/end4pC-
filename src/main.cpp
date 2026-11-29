@@ -233,6 +233,7 @@ void printUsage() {
         "  t3xt [file]                      the text editor (a new window, with the file open if given)\n"
         "  imag3s [picture]                 the image viewer (a new window, with the picture open if given)\n"
         "  vid3os [video]                   the video player (a new window, playing the video if given)\n"
+        "  softwar3                         the software store: Flatpak, pacman and the AUR (a new window)\n"
         "  osd volume | osd brightness      show the on-screen display\n"
         "\n"
         "Desktop widgets:\n"

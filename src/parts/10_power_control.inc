@@ -642,6 +642,7 @@ void openFil3s(const std::string& argument);
 void openT3xt(const std::string& argument);
 void openImag3s(const std::string& argument);
 void openVid3os(const std::string& argument);
+void openSoftwar3();
 pid_t mediaSend(App& app, std::initializer_list<const char*> args);
 void setDoNotDisturb(App& app, bool on);
 void runSystemUpdate(const App& app) {

@@ -62,6 +62,7 @@ All take `toggle` (the default), `open` or `close` unless noted.
 | `t3xt [file]` | The text editor: a new window, with that file open if given |
 | `imag3s [picture]` | The image viewer: a new window, with that picture open if given |
 | `vid3os [video]` | The video player: a new window, playing that video if given |
+| `softwar3` | The software store: a new window |
 | `tasks` | Task Manager window |
 | `osd volume \| osd brightness` | Show the on-screen display |
 

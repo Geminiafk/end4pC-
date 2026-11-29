@@ -490,6 +490,10 @@ void handleClient(App& app, int listenFd) {
         openT3xt(cmd.size() > 5 ? cmd.substr(5) : "");
         reply = "ok";
     }
+    else if (cmd == "softwar3" || cmd.rfind("softwar3 ", 0) == 0) {
+        openSoftwar3();
+        reply = "ok";
+    }
     else if (cmd == "vid3os" || cmd.rfind("vid3os ", 0) == 0) {
         openVid3os(cmd.size() > 7 ? cmd.substr(7) : "");
         reply = "ok";

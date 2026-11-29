@@ -83,6 +83,7 @@ Binaries produced in `build/`:
 | `end4pC-t3xt` | The text editor |
 | `end4pC-imag3s` | The image viewer |
 | `end4pC-vid3os` | The video player (needs `libmpv`, in the `mpv` package) |
+| `end4pC-softwar3` | The software store (uses `flatpak`, `pacman`, and `yay` or `paru` for the AUR, if you have them) |
 | `end4pC-lock` | The lock screen |
 
 <details>

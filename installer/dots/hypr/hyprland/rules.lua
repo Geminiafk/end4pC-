@@ -60,6 +60,7 @@ local fcs_class = {
     {class = "^(pavucontrol-qt)$",                          size = {"(monitor_w*0.55)", "(monitor_h*0.55)"}},
     {class = "^(kitty)$",                                   size = {"(monitor_w*0.55)", "(monitor_h*0.55)"}},
     {class = "^(org.kde.discover)$",                        size = {"(monitor_w*0.65)", "(monitor_h*0.65)"}},
+    {class = "^(end4pC-softwar3)$",                         size = {"(monitor_w*0.65)", "(monitor_h*0.65)"}},
     {class = "^(org.kde.kdialog)$",                        size = {"(monitor_w*0.65)", "(monitor_h*0.65)"}},
     {class = "^(org.kde.gwenview)$",                        size = {"(monitor_w*0.65)", "(monitor_h*0.65)"}},
     {class = "^(end4pC-imag3s)$",                           size = {"(monitor_w*0.65)", "(monitor_h*0.65)"}},

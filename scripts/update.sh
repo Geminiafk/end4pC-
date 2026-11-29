@@ -12,7 +12,7 @@ set -euo pipefail
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$PROJECT/build"
 ROLLBACK="$BUILD/.rollback"
-BINS=(end4pC end4pC-settings end4pC-tools end4pC-lock end4pC-play3r end4pC-fil3s end4pC-t3xt end4pC-imag3s end4pC-vid3os)
+BINS=(end4pC end4pC-settings end4pC-tools end4pC-lock end4pC-play3r end4pC-fil3s end4pC-t3xt end4pC-imag3s end4pC-vid3os end4pC-softwar3)
 
 if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; R=$'\e[31m'; N=$'\e[0m'; else B= G= R= N=; fi
 die() { echo "${R}error:${N} $*" >&2; exit 1; }
@@ -109,7 +109,7 @@ fi
 say "${G}updated to $(version)${N}"
 # Play3r, the music player, if the build made it: its entry in the application menu (the shell also does this by itself at its next start)
 if [ -x "$BUILD/end4pC-play3r" ]; then
-    "$PROJECT/scripts/install-desktop-entries.sh" >/dev/null 2>&1 && echo "Play3r, Fil3s, T3xt, Imag3s and Vid3os are in your application menu: look for them in the launcher, or run  end4pC play3r / fil3s / t3xt / imag3s / vid3os" || true
+    "$PROJECT/scripts/install-desktop-entries.sh" >/dev/null 2>&1 && echo "Play3r, Fil3s, T3xt, Imag3s, Vid3os and Softwar3 are in your application menu: look for them in the launcher, or run  end4pC play3r / fil3s / t3xt / imag3s / vid3os / softwar3" || true
 else
     echo "Play3r (the music player) was not built: it needs ffmpeg, taglib and the PipeWire headers (Arch: pacman -S ffmpeg taglib pipewire), then  end4pC update  or  ninja -C $BUILD"
 fi

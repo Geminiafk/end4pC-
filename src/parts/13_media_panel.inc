@@ -1385,6 +1385,15 @@ void openVid3os(const std::string& argument) {
     else runDetached({path.c_str(), argument.c_str()});
 }
 
+// The software store (end4pC-softwar3): every call opens a window.
+void openSoftwar3() {
+    char exe[4096];
+    const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    std::string path = n > 0 ? std::string(exe, n) : "";
+    path = path.substr(0, path.rfind('/') + 1) + "end4pC-softwar3";
+    runDetached({path.c_str()});
+}
+
 void startUpdatesCheck(const Config& cfg) {
     const std::string script = assetsDir() + "/../scripts/updates.sh";
     runDetached({script.c_str(), cfg.updatesAur ? "1" : "0", cfg.updatesFlatpak ? "1" : "0"});

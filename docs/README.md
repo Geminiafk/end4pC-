@@ -9,6 +9,7 @@
 | [Play3r](play3r.md) | The music player: lyrics, playlists, MPRIS |
 | [Fil3s](fil3s.md) | The file manager: places, thumbnails, conversions, archives, trash |
 | [T3xt](t3xt.md) | The text editor: tabs, sidebar, find and replace, syntax highlighting |
+| [Softwar3](softwar3.md) | The software store: Flatpak, pacman and the AUR in one place, with updates |
 | [Vid3os](vid3os.md) | The video player: controls that go away while it plays, folder playlist, subtitles and audio tracks |
 | [Imag3s](imag3s.md) | The image viewer: zoom, folder browsing, and annotations (pen, arrows, shapes, text, pixelate) |
 | [Command line reference](commands.md) | Every `end4pC` command, for terminals and key binds |

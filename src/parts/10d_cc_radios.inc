@@ -13,7 +13,7 @@ void netbtRun(const char* action, const char* arg = nullptr) {
 void ccToggleRadio(App& app, bool wifi) {
     CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
     const auto& state = ccPowerState(app.cc, wifi);
-    if (jobs.power.valid() || state == "absent") return;
+    if (jobs.power.valid() || (state != "on" && state != "off")) return;
     jobs.wantOn = state != "on";
     jobs.powerError.clear();
     jobs.scanError.clear();
@@ -205,9 +205,15 @@ void ccRadioTick(App& app, std::chrono::steady_clock::time_point before, int& ti
     for (bool wifi : {true, false}) {
         CcRadioJobs& jobs = wifi ? app.wifiJobs : app.btJobs;
         if (jobs.power.valid() && jobs.power.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            if (jobs.power.get() != "ok\n") jobs.powerError = "Toggle failed";
+            const std::string reply = jobs.power.get();
+            if (reply == "unconfirmed\n") jobs.powerError = "State unconfirmed";
+            else if (reply != "ok\n") jobs.powerError = "Toggle failed";
             ccReadStatus(app);
             if (C.pageOpen) netbtRun("list");
+            changed = true;
+        }
+        if (wifi && !jobs.powerError.empty() && C.stamp && C.wifi == (jobs.wantOn ? "on" : "off")) {
+            jobs.powerError.clear();
             changed = true;
         }
         if (jobs.scan.valid() && jobs.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

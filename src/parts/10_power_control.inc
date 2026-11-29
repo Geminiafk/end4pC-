@@ -446,6 +446,7 @@ void ccDrawDashboard(App& app, cairo_t* cr, PangoLayout* layout) {
         std::string sub = state == "absent" ? "Not available" : on ? (name.empty() ? "On" : name) : "Off";
         if (jobs.power.valid()) sub = on ? "Turning on..." : "Turning off...";
         else if (!jobs.powerError.empty()) sub = jobs.powerError;
+        else if (state == "unknown") sub = "State unknown";
         else if (!C.stamp && !C.radio.listStamp) sub = "Loading...";
         wide(wifi ? CcWifi : CcBt, wifi ? "wi-fi-router" : "bluetooth", wifi ? "Wi-Fi" : "Bluetooth", sub, on, state == "absent");
     };

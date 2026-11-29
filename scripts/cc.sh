@@ -5,10 +5,40 @@
 #   cc.sh power wifi|bt on|off -> prints ok after confirming the new state
 # Hardware that is not there reports "absent"; the panel shows those tiles dimmed.
 set -u
+export LC_ALL=C  # nmcli status fields are parsed below.
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/end4pC"
 mkdir -p "$dir"
 
 wifi_dev() { nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}'; }
+wifi_state() {
+    case "$(timeout 2 nmcli -t radio wifi 2>/dev/null)" in
+        enabled) echo on ;;
+        disabled) echo off ;;
+        *) echo unknown ;;
+    esac
+}
+
+wifi_power() {
+    local target="$1" attempt deadline
+    local log="$dir/wifi-power.log"
+    if ! timeout 8 nmcli radio wifi "$target" >"$log" 2>&1; then
+        [ -s "$log" ] || echo "nmcli did not complete successfully." >"$log"
+        status
+        return 1
+    fi
+
+    # NetworkManager can acknowledge the write before the new state is visible.
+    deadline=$((SECONDS + 3))
+    for attempt in {1..9}; do
+        if [ "$(wifi_state)" = "$target" ]; then
+            status && echo ok
+            return
+        fi
+        (( attempt < 9 && SECONDS < deadline )) || break
+        sleep 0.25
+    done
+    status && echo unconfirmed
+}
 bt_present() { compgen -G '/sys/class/bluetooth/hci*' >/dev/null; }
 night_tool() {
     # hyprsunset only works on Hyprland (its own colour-management protocol); everywhere else (niri...) wlsunset does the job.
@@ -58,12 +88,10 @@ status() (
     if [ -n "${END4PC_FAKE_NET:-}" ]; then
         fake_radios
     elif command -v nmcli >/dev/null 2>&1 && dev="$(wifi_dev)" && [ -n "$dev" ]; then
-        if [ "$(nmcli -t radio wifi 2>/dev/null)" = "enabled" ]; then
-            wifi=on
+        wifi="$(wifi_state)"
+        if [ "$wifi" = on ]; then
             wname="$(nmcli -t -f GENERAL.CONNECTION dev show "$dev" 2>/dev/null | cut -d: -f2- | head -n1)"
             [ "$wname" = "--" ] && wname=""
-        else
-            wifi=off
         fi
     fi
     if [ -n "${END4PC_FAKE_NET:-}" ]; then :
@@ -92,7 +120,8 @@ case "${1:-}" in
         if [ -n "${END4PC_FAKE_NET:-}" ]; then
             "$(dirname "$0")/netbt.sh" fake-power "$radio" "$target" || rc=$?
         elif [ "$radio" = wifi ]; then
-            timeout 8 nmcli radio wifi "$target" >/dev/null 2>&1 || rc=$?
+            wifi_power "$target"
+            exit $?
         else
             if [ "$target" = on ] && command -v rfkill >/dev/null; then rfkill unblock bluetooth 2>/dev/null; fi
             timeout 5 bluetoothctl power "$target" >/dev/null 2>&1 || rc=$?

@@ -24,11 +24,15 @@ scanning() { local f="$dir/netbt-scan-$1"; [ -f "$f" ] && [ -n "$(find "$f" -new
 # ---- real hardware
 wifi_dev() { nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}'; }
 wifi_lines() {
+    local -x LC_ALL=C
     local dev saved line active rest signal sec ssid secure known
     dev="$(wifi_dev)"
     if [ -z "$dev" ]; then echo "wifi=absent"; return; fi
-    if [ "$(nmcli -t radio wifi 2>/dev/null)" != enabled ]; then echo "wifi=off"; return; fi
-    echo "wifi=on"
+    case "$(nmcli -t radio wifi 2>/dev/null)" in
+        enabled) echo "wifi=on" ;;
+        disabled) echo "wifi=off"; return ;;
+        *) echo "wifi=unknown"; return ;;
+    esac
     echo "wifiIp=$(nmcli -t -f IP4.ADDRESS dev show "$dev" 2>/dev/null | head -n1 | cut -d: -f2 | cut -d/ -f1)"
     saved="$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2=="802-11-wireless"{print $1}')"
     nmcli -t -f ACTIVE,SIGNAL,SECURITY,SSID dev wifi list --rescan no 2>/dev/null | while IFS= read -r line; do

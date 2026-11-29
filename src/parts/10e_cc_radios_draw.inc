@@ -115,6 +115,7 @@ void rdHeader(RdCtx& g) {
     else if (!jobs.powerError.empty()) sub = jobs.powerError;
     else if (scanning) sub = "Scanning...";
     else if (!jobs.scanError.empty() && radioOn) sub = jobs.scanError;
+    else if (ccPowerState(g.C, g.wifi) == "unknown") sub = "State unknown";
     else if (!g.C.stamp && !R.listStamp) sub = "Loading...";
     else if (!radioOn) sub = "Off";
     else if (g.wifi) {

@@ -5,10 +5,15 @@
 #include <fcntl.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib.h>
+#ifdef SOFTWAR3_HAVE_JXL
+#include <jxl/decode.h>
+#endif
 #include <librsvg/rsvg.h>
 #include <locale.h>
 #include <pango/pangocairo.h>
 #include <poll.h>
+#include <pty.h>
+#include <termios.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -59,9 +64,10 @@ using sw::Source;
 constexpr int kDefaultW = 1100, kDefaultH = 760, kMinW = 720, kMinH = 520;
 constexpr double kPad = 16, kHead = 44, kTabsY = 76, kTabH = 36, kContentY = 126, kRadius = 28;
 
-enum Id { None, BtnSettings, BtnHelp, BtnClose, SearchBox, SearchClear, TabBtn, FilterBtn, CatBtn, Card, CardBtn, HeroBtn, HeroCard, ToggleBtn, DialogClose, DialogMain, DialogSecond, DialogThird,
-          UpdateAll, Refresh, Scrim, Content };
+enum Id { None, BtnSettings, BtnHelp, BtnClose, SearchBox, SearchClear, TabBtn, FilterBtn, CatBtn, Card, HeroCard, ToggleBtn, AurHelperBtn, DialogClose, DialogMain, DialogSecond, DialogThird, PackageWebsite, AurPageLink, AurConfirm, AurRetry,
+          UpdateAll, UpdateWithAur, Refresh, TransactionDetails, TransactionClose, TransactionYes, TransactionNo, TransactionSend, Scrim, Content };
 struct Hit { Rect r; int id, arg; };
+enum class AurAction { Install, Update, Rebuild };
 enum class Tab { Discover = 0, Installed = 1, Updates = 2, Settings = 3 };
 
 struct Buffer {
@@ -117,13 +123,17 @@ struct App {
     std::vector<Hit> hits;
 
     // What the user chose (Settings tab, kept in softwar3.txt).
-    bool useFlatpak = true, usePacman = true, useAur = false;
+    bool useFlatpak = true, usePacman = true, useAur = false, showFeatured = true;
     bool haveFlatpak = false, havePacman = false;
-    std::string aurHelper;  // yay or paru, "" when there is none
-    std::string terminal = "kitty";
+    bool haveYay = false, haveParu = false;
+    std::string aurHelperPreference = "auto";
+    std::string aurHelper;  // active helper, empty when neither is available
+    uint64_t aurLoadSerial = 0;
 
     // What the tools told us.
     std::vector<Pkg> catalog, flatpakInstalled, pacmanInstalled, aurInstalled, updFlatpak, updPacman, updAur;
+    std::vector<Pkg> pacmanCatalog, aurCatalog;
+    bool loadingPacmanCatalog = false, loadingAurCatalog = false;
     std::map<std::string, std::string> remoteInst;  // flatpak remote -> installation
     bool loadingFlatpak = false, loadingPacman = false, loadingAur = false;
     bool loadedFlatpak = false, loadedPacman = false, loadedAur = false;
@@ -154,12 +164,19 @@ struct App {
     std::vector<std::pair<std::string, std::string>> detailInfo;
     bool detailLoading = false;
     std::string pkgbuild;   // the PKGBUILD shown for review
-    bool pkgbuildOpen = false, pkgbuildLoading = false;
-    double pkgbuildScroll = 0;
+    bool pkgbuildOpen = false, pkgbuildLoading = false, pkgbuildConfirmed = false;
+    std::string detailInstalledVersion;
+    uint64_t detailSerial = 0;
+    uint64_t pkgbuildSerial = 0;
+    double pkgbuildScroll = 0, pkgbuildScrollMax = 0, pkgbuildViewport = 0;
     bool helpOpen = false;
 
     // Jobs.
-    std::deque<Job> jobs;
+    bool transactionOpen = false, transactionDetails = false, transactionOk = false;
+    std::deque<std::string> transactionLog;
+    std::string transactionPartial, transactionInput;
+    int transactionScroll = 0;
+    int transactionFd = -1;   // accessed under jobMutex
     std::string jobText;            // what the running job says
     std::string jobName;
     bool jobRunning = false;

@@ -37,44 +37,6 @@ void spawn(const std::vector<std::string>& argv) {
     waitpid(pid, &status, 0);
 }
 
-// Runs a program and hands each line it prints (standard output and error) to `onLine`; true when it ended with 0.
-bool runStream(const std::vector<std::string>& argv, const std::function<void(const std::string&)>& onLine) {
-    int out[2];
-    if (pipe(out) != 0) return false;
-    const pid_t pid = fork();
-    if (pid < 0) { close(out[0]); close(out[1]); return false; }
-    if (pid == 0) {
-        dup2(out[1], 1);
-        dup2(out[1], 2);
-        const int null = open("/dev/null", O_RDONLY);
-        if (null >= 0) dup2(null, 0);
-        close(out[0]);
-        close(out[1]);
-        std::vector<char*> args;
-        for (const std::string& a : argv) args.push_back(const_cast<char*>(a.c_str()));
-        args.push_back(nullptr);
-        execvp(args[0], args.data());
-        _exit(127);
-    }
-    close(out[1]);
-    std::string line;
-    char buf[2048];
-    while (true) {
-        const ssize_t n = read(out[0], buf, sizeof buf);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        for (ssize_t i = 0; i < n; i++) {
-            if (buf[i] == '\n' || buf[i] == '\r') { if (!sw::trim(line).empty()) onLine(sw::trim(line)); line.clear(); }
-            else if (line.size() < 400) line += buf[i];
-        }
-    }
-    if (!sw::trim(line).empty()) onLine(sw::trim(line));
-    close(out[0]);
-    int status = 0;
-    waitpid(pid, &status, 0);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-
 // ---- the settings kept between runs ----------------------------------------------------------------------------------------------------
 std::string settingsPath() { return dataDir() + "/softwar3.txt"; }
 void loadSettings() {
@@ -84,13 +46,26 @@ void loadSettings() {
         if (line.rfind("flatpak=", 0) == 0) g.useFlatpak = line != "flatpak=0";
         else if (line.rfind("pacman=", 0) == 0) g.usePacman = line != "pacman=0";
         else if (line.rfind("aur=", 0) == 0) g.useAur = line == "aur=1";
+        else if (line.rfind("showFeatured=", 0) == 0) g.showFeatured = line != "showFeatured=0";
+        else if (line == "aurHelper=yay") g.aurHelperPreference = "yay";
+        else if (line == "aurHelper=paru") g.aurHelperPreference = "paru";
+        else if (line == "aurHelper=auto") g.aurHelperPreference = "auto";
     }
 }
 void saveSettings() {
     std::error_code ec;
     fs::create_directories(dataDir(), ec);
     std::ofstream f(settingsPath(), std::ios::trunc);
-    f << "flatpak=" << (g.useFlatpak ? 1 : 0) << "\npacman=" << (g.usePacman ? 1 : 0) << "\naur=" << (g.useAur ? 1 : 0) << "\n";
+    f << "flatpak=" << (g.useFlatpak ? 1 : 0) << "\npacman=" << (g.usePacman ? 1 : 0)
+      << "\naur=" << (g.useAur ? 1 : 0) << "\naurHelper=" << g.aurHelperPreference
+      << "\nshowFeatured=" << (g.showFeatured ? 1 : 0) << '\n';
+}
+
+void resolveAurHelper() {
+    if (g.aurHelperPreference == "paru" && g.haveParu) g.aurHelper = "paru";
+    else if (g.haveYay) g.aurHelper = "yay";
+    else if (g.haveParu) g.aurHelper = "paru";
+    else g.aurHelper.clear();
 }
 
 // ---- asking the tools ------------------------------------------------------------------------------------------------------------------
@@ -134,14 +109,34 @@ void loadPacman() {
     g.loadingPacman = true;
     std::thread([] {
         bool ok = false;
-        const std::vector<Pkg> all = sw::parsePacmanInfo(runCapture({"pacman", "-Qi"}, 30000, ok), true);
+        auto all = sw::parsePacmanInfo(runCapture({"env", "LC_ALL=C", "pacman", "-Qni"}, 30000, ok), true);
+        std::map<std::string, Pkg*> unknownRepo;
+        for (Pkg& p : all) if (p.origin.empty()) unknownRepo.emplace(p.id, &p);
+        if (!unknownRepo.empty()) {
+            const std::string catalog = runCapture({"pacman", "-Sl"}, 15000, ok);
+            for (const std::string& line : sw::lines(catalog)) {
+                std::istringstream fields(line);
+                std::string repo, name;
+                if (!(fields >> repo >> name)) continue;
+                if (const auto it = unknownRepo.find(name); it != unknownRepo.end()) {
+                    it->second->origin = repo;
+                    unknownRepo.erase(it);
+                    if (unknownRepo.empty()) break;
+                }
+            }
+        }
         std::set<std::string> explicitNames;
-        for (const std::string& l : sw::lines(runCapture({"pacman", "-Qeq"}, 15000, ok))) explicitNames.insert(sw::trim(l));
-        std::map<std::string, std::string> summary;
+        for (const std::string& l : sw::lines(runCapture({"pacman", "-Qenq"}, 15000, ok))) explicitNames.insert(sw::trim(l));
+        std::map<std::string, const Pkg*> byName;
         std::vector<Pkg> installed;
-        for (const Pkg& p : all) { summary[p.id] = p.summary; if (explicitNames.count(p.id)) installed.push_back(p); }
+        for (const Pkg& p : all) { byName[p.id] = &p; if (explicitNames.count(p.id)) installed.push_back(p); }
         std::vector<Pkg> updates = sw::parseUpdates(runCapture({"checkupdates"}, 120000, ok), Source::Pacman);
-        for (Pkg& p : updates) p.summary = summary[p.id];
+        for (Pkg& p : updates) {
+            if (const auto it = byName.find(p.id); it != byName.end()) {
+                p.summary = it->second->summary;
+                p.origin = it->second->origin;
+            }
+        }
         post([installed = std::move(installed), updates = std::move(updates)]() mutable {
             g.pacmanInstalled = std::move(installed);
             g.updPacman = std::move(updates);
@@ -157,17 +152,25 @@ void loadAur() {
     if (g.aurHelper.empty() || !g.useAur || g.loadingAur) return;
     g.loadingAur = true;
     const std::string helper = g.aurHelper;
-    std::thread([helper] {
+    const uint64_t serial = ++g.aurLoadSerial;
+    std::thread([helper, serial] {
         bool ok = false;
-        std::vector<Pkg> installed = sw::parsePacmanInfo(runCapture({"pacman", "-Qmi"}, 30000, ok), true);
+        std::vector<Pkg> installed = sw::parsePacmanInfo(runCapture({"env", "LC_ALL=C", "pacman", "-Qmi"}, 30000, ok), true);
         for (Pkg& p : installed) { p.src = Source::Aur; p.origin = "aur"; }
-        std::vector<Pkg> updates = sw::parseUpdates(runCapture({helper, "-Qua"}, 120000, ok), Source::Aur);
         std::map<std::string, std::string> summary;
         for (const Pkg& p : installed) summary[p.id] = p.summary;
-        for (Pkg& p : updates) p.summary = summary[p.id];
-        post([installed = std::move(installed), updates = std::move(updates)]() mutable {
+        // Installed status is local and should be visible while the AUR update check runs.
+        post([installed = std::move(installed), serial]() mutable {
+            if (serial != g.aurLoadSerial || !sourceOn(Source::Aur)) return;
             g.aurInstalled = std::move(installed);
-            g.updAur = std::move(updates);
+            rebuildIndex();
+            g.dirty = true;
+        });
+        std::vector<Pkg> updates = sw::parseUpdates(runCapture({helper, "-Qua"}, 120000, ok), Source::Aur);
+        for (Pkg& p : updates) p.summary = summary[p.id];
+        post([updates = std::move(updates), serial]() mutable {
+            if (serial != g.aurLoadSerial) return;
+            if (sourceOn(Source::Aur)) g.updAur = std::move(updates);
             g.loadingAur = false;
             g.loadedAur = true;
             rebuildIndex();
@@ -175,7 +178,23 @@ void loadAur() {
         });
     }).detach();
 }
-void loadAll() { loadFlatpak(); loadPacman(); loadAur(); }
+
+void selectAurHelper(int option) {
+    if (option == 0) g.aurHelperPreference = "auto";
+    else if (option == 1 && g.haveYay) g.aurHelperPreference = "yay";
+    else if (option == 2 && g.haveParu) g.aurHelperPreference = "paru";
+    else return;
+    const std::string previous = g.aurHelper;
+    resolveAurHelper();
+    saveSettings();
+    if (previous != g.aurHelper) {
+        ++g.aurLoadSerial;
+        g.loadingAur = false;
+        g.updAur.clear();
+        rebuildIndex();
+        loadAur();
+    }
+}
 
 // ---- searching -------------------------------------------------------------------------------------------------------------------------
 std::string regexEscape(const std::string& w) {
@@ -192,6 +211,58 @@ std::string urlEncode(const std::string& s) {
     }
     return out;
 }
+void loadDiscoverCatalog(Source source) {
+    if (!sourceOn(source)) return;
+    const bool pacman = source == Source::Pacman;
+    bool& loading = pacman ? g.loadingPacmanCatalog : g.loadingAurCatalog;
+    if (loading) return;
+    loading = true;
+    std::thread([source, pacman] {
+        std::set<std::string> ids;
+        for (const Category& category : categories()) {
+            const auto& names = categoryIds(category, source);
+            ids.insert(names.begin(), names.end());
+        }
+
+        bool ok = false;
+        std::vector<Pkg> packages;
+        if (pacman) {
+            // One query against the local sync databases. Keep only exact package names.
+            std::string pattern = "^(";
+            for (const std::string& id : ids) {
+                if (pattern.size() > 2) pattern += '|';
+                pattern += regexEscape(id);
+            }
+            pattern += ")$";
+            packages = sw::parsePacmanSearch(runCapture({"env", "LC_ALL=C", "pacman", "-Ss", "--", pattern}, 20000, ok));
+            std::erase_if(packages, [&](const Pkg& p) { return !ids.count(p.id); });
+        } else {
+            std::string url = "https://aur.archlinux.org/rpc/v5/info?";
+            for (const std::string& id : ids) {
+                if (url.back() != '?') url += '&';
+                url += "arg%5B%5D=" + urlEncode(id);
+            }
+            const std::string out = runCapture({"curl", "-fsS", "--max-time", "10", "--proto", "=https", url}, 15000, ok);
+            if (ok) packages = sw::parseAurJson(out);
+        }
+
+        post([source, pacman, ok, packages = std::move(packages)]() mutable {
+            auto& catalog = pacman ? g.pacmanCatalog : g.aurCatalog;
+            if (sourceOn(source) && (ok || !packages.empty())) catalog = std::move(packages);
+            (pacman ? g.loadingPacmanCatalog : g.loadingAurCatalog) = false;
+            g.dirty = true;
+        });
+    }).detach();
+}
+
+void loadAll() {
+    loadFlatpak();
+    loadPacman();
+    loadAur();
+    loadDiscoverCatalog(Source::Pacman);
+    loadDiscoverCatalog(Source::Aur);
+}
+
 void startSearch() {
     g.queryPending = false;
     const std::string q = sw::trim(g.query);
@@ -203,7 +274,7 @@ void startSearch() {
     if (g.usePacman && g.havePacman) {
         g.searchingPacman = true;
         std::thread([q, serial] {
-            std::vector<std::string> argv = {"pacman", "-Ss", "--"};
+            std::vector<std::string> argv = {"env", "LC_ALL=C", "pacman", "-Ss", "--"};
             std::istringstream in(q);
             int words = 0;
             for (std::string w; in >> w && words < 6; words++) argv.push_back(regexEscape(w));
@@ -245,12 +316,45 @@ void queryChanged() {
 }
 
 // ---- one package -----------------------------------------------------------------------------------------------------------------------
+void openPkgbuild(const Pkg& p);
+
 void openDetail(const Pkg& p) {
     g.detail = p;
+    g.detailInstalledVersion.clear();
+    const uint64_t serial = ++g.detailSerial;
     g.detailOpen = true;
     g.detailInfo.clear();
     g.detailLoading = false;
-    if (p.src == Source::Aur) { g.dirty = true; return; }
+    if (p.src == Source::Aur) {
+        g.detailOpen = false;
+        g.detailInstalledVersion = isInstalled(p) ? installedVersion(p) : "";
+        openPkgbuild(p);
+        return;
+    }
+    if (p.src == Source::Pacman) {
+        if (!sw::validPackageName(p.id)) return;
+        g.detailLoading = true;
+        std::thread([p, serial] {
+            bool ok = false;
+            auto local = sw::parsePacmanInfo(runCapture({"env", "LC_ALL=C", "pacman", "-Qni", "--", p.id}, 12000, ok), true);
+            const std::string target = sw::validRemote(p.origin) ? p.origin + "/" + p.id : p.id;
+            auto remote = sw::parsePacmanInfo(runCapture({"env", "LC_ALL=C", "pacman", "-Si", "--", target}, 12000, ok), false);
+            post([local = std::move(local), remote = std::move(remote), serial] {
+                if (!g.detailOpen || serial != g.detailSerial) return;
+                if (!remote.empty()) g.detail = remote.front();
+                else if (!local.empty()) g.detail = local.front();
+                g.detail.installed = !local.empty();
+                if (!local.empty()) {
+                    g.detailInstalledVersion = local.front().version;
+                    g.detail.installedSize = local.front().installedSize;
+                }
+                g.detailLoading = false;
+                g.dirty = true;
+            });
+        }).detach();
+        g.dirty = true;
+        return;
+    }
     g.detailLoading = true;
     const bool installed = isInstalled(p);
     std::vector<std::string> argv;
@@ -279,25 +383,37 @@ void openDetail(const Pkg& p) {
 }
 
 void openPkgbuild(const Pkg& p) {
+    if (!sw::validPackageName(p.id)) return;
+    g.pkgbuildConfirmed = false;
+    const uint64_t serial = ++g.pkgbuildSerial;
     g.pkgbuildOpen = true;
     g.pkgbuildLoading = true;
     g.pkgbuild.clear();
-    g_pkgLines.clear();
     g.pkgbuildScroll = 0;
-    const std::string name = p.id, key = pkgKey(p);
-    if (!sw::validPackageName(name)) { g.pkgbuildLoading = false; return; }
-    std::thread([name, key] {
+    g.dirty = true;
+    std::thread([name = p.id, base = p.packageBase, needsMetadata = p.makeDepends.empty(), serial]() mutable {
         bool ok = false;
-        std::string text = runCapture({"curl", "-fsS", "--max-time", "15", "--proto", "=https", "--max-filesize", "524288", "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=" + urlEncode(name)}, 20000, ok);
-        if (!ok) text.clear();
-        post([text = std::move(text), key]() mutable {
-            if (!g.pkgbuildOpen || pkgKey(g.detail) != key) return;
-            g.pkgbuild = text.empty() ? std::string(i18n::tr("The PKGBUILD could not be fetched")) : text;
-            g_pkgLines.clear();
-            std::string tabless;
-            for (char c : g.pkgbuild) { if (c == '\t') tabless += "    "; else tabless += c; }
-            for (const std::string& l : sw::lines(tabless)) { g_pkgLines.push_back(l); if (g_pkgLines.size() >= 4000) break; }
-            if (text.empty()) g.pkgbuild.clear();
+        Pkg metadata;
+        if (base.empty() || needsMetadata) {
+            const std::string out = runCapture({"curl", "-fsS", "--max-time", "10", "--proto", "=https",
+                "https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=" + urlEncode(name)}, 15000, ok);
+            if (ok) {
+                for (const Pkg& result : sw::parseAurJson(out)) {
+                    if (result.id == name) {
+                        metadata = result;
+                        if (!metadata.packageBase.empty()) base = metadata.packageBase;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!sw::validPackageName(base)) base = name;
+        std::string text = runCapture({"curl", "-fsS", "--max-time", "15", "--proto", "=https", "--max-filesize", "524288", "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=" + urlEncode(base)}, 20000, ok);
+        if (!ok || std::count(text.begin(), text.end(), '\n') > 30000) text.clear();
+        post([text = std::move(text), metadata = std::move(metadata), serial]() mutable {
+            if (!g.pkgbuildOpen || g.pkgbuildSerial != serial) return;
+            if (!metadata.id.empty()) g.detail = std::move(metadata);
+            g.pkgbuild = std::move(text);
             g.pkgbuildLoading = false;
             g.dirty = true;
         });
@@ -317,81 +433,179 @@ std::vector<std::string> jobArgv(const Job& j) {
     const Pkg& p = j.pkg;
     if (p.src == Source::Flatpak) {
         if (!sw::validFlatpakId(p.id)) return {};
-        if (j.kind == "install") return sw::validRemote(p.origin) ? std::vector<std::string>{"flatpak", "install", "-y", "--noninteractive", instFlag(p), p.origin, p.id} : std::vector<std::string>();
-        if (j.kind == "remove") return {"flatpak", "uninstall", "-y", "--noninteractive", instFlag(p), p.id};
-        if (j.kind == "update") return {"flatpak", "update", "-y", "--noninteractive", instFlag(p), p.id};
+        if (j.kind == "install") return sw::validRemote(p.origin) ? std::vector<std::string>{"flatpak", "install", instFlag(p), p.origin, p.id} : std::vector<std::string>();
+        if (j.kind == "remove") return {"flatpak", "uninstall", instFlag(p), p.id};
+        if (j.kind == "update") return {"flatpak", "update", instFlag(p), p.id};
         return {};
     }
     if (!sw::validPackageName(p.id)) return {};
-    if (j.kind == "install" && p.src == Source::Pacman) return {"pkexec", "pacman", "-S", "--needed", "--noconfirm", "--", p.id};
-    if (j.kind == "remove") return {"pkexec", "pacman", "-Rs", "--noconfirm", "--", p.id};  // (an AUR package that is installed is a pacman package too)
+    if (j.kind == "install" && p.src == Source::Pacman) {
+        const std::string target = sw::validRemote(p.origin) ? p.origin + "/" + p.id : p.id;
+        return {"pkexec", "--disable-internal-agent", "/usr/bin/pacman", "-S", "--needed", "--color", "never", "--", target};
+    }
+    if (j.kind == "remove") return {"pkexec", "--disable-internal-agent", "/usr/bin/pacman", "-Rs", "--color", "never", "--", p.id};
     return {};
 }
 
-void runJobs() {
-    while (true) {
-        Job job;
-        {
-            std::lock_guard<std::mutex> lock(g.jobMutex);
-            if (g.jobs.empty()) { post([] { g.jobRunning = false; g.jobText.clear(); g.jobName.clear(); g.dirty = true; }); return; }
-            job = g.jobs.front();
-            g.jobs.pop_front();
-        }
-        const std::string verb = job.kind == "install" ? i18n::tr("Installing") : job.kind == "remove" ? i18n::tr("Removing") : i18n::tr("Updating");
-        post([name = verb + " " + job.pkg.name] { g.jobName = name; g.jobText.clear(); g.dirty = true; });
-        const auto argv = jobArgv(job);
-        std::string last;
-        bool ok = !argv.empty() && runStream(argv, [&](const std::string& line) { last = line; post([line] { g.jobText = line.size() > 90 ? line.substr(0, 87) + "…" : line; g.dirty = true; }); });
-        const std::string key = pkgKey(job.pkg), done = job.kind == "install" ? i18n::tr("Installed") : job.kind == "remove" ? i18n::tr("Removed") : i18n::tr("Updated");
-        const bool flat = job.pkg.src == Source::Flatpak;
-        post([ok, key, done, last, name = job.pkg.name, flat] {
-            g.busyKeys.erase(key);
-            say(ok ? done + ": " + name : name + ": " + (last.empty() ? std::string(i18n::tr("it could not be done")) : last));
-            g.iconBudget = 0;
-            if (flat) { g.loadingFlatpak = false; loadFlatpak(); } else { g.loadingPacman = false; loadPacman(); g.loadingAur = false; loadAur(); }
-        });
+// Keep the package tools' normal confirmation prompts while logging output in the app.
+// Authentication stays with Polkit. Input is limited to package confirmations and numeric choices.
+bool runTransactionCommand(const std::vector<std::string>& command) {
+    std::vector<std::string> env = {"env", "-u", "PACMAN_AUTH", "TERM=dumb", "LC_ALL=C", "PAGER=/usr/bin/cat",
+        "PARU_PAGER=/usr/bin/cat", "GIT_PAGER=/usr/bin/cat"};
+    env.insert(env.end(), command.begin(), command.end());
+    std::vector<char*> argv;
+    for (std::string& arg : env) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    int fd = -1;
+    winsize size{30, 100, 0, 0};
+    const pid_t child = forkpty(&fd, nullptr, nullptr, &size);
+    if (child < 0) return false;
+    if (child == 0) {
+        execvp(argv.front(), argv.data());
+        _exit(127);
     }
-}
-void enqueue(const std::string& kind, const Pkg& p) {
-    Job j{kind, p};
-    if (jobArgv(j).empty()) { say(i18n::tr("That package name is not valid")); return; }
-    if (g.busyKeys.count(pkgKey(p))) return;
-    g.busyKeys.insert(pkgKey(p));
-    bool start = false;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     {
         std::lock_guard<std::mutex> lock(g.jobMutex);
-        g.jobs.push_back(j);
-        if (!g.jobRunning) { g.jobRunning = true; start = true; }
+        g.transactionFd = fd;
     }
-    if (start) std::thread(runJobs).detach();
+    std::string line;
+    bool carriage = false;
+    enum class Escape { None, Start, Csi, Osc, OscEnd } escape = Escape::None;
+    char buf[4096];
+    while (true) {
+        const ssize_t len = read(fd, buf, sizeof buf);
+        if (len < 0 && errno == EINTR) continue;
+        if (len <= 0) break;
+        std::vector<std::string> lines;
+        for (ssize_t i = 0; i < len; ++i) {
+            const unsigned char ch = buf[i];
+            if (escape == Escape::Start) {
+                escape = ch == '[' ? Escape::Csi : ch == ']' ? Escape::Osc : Escape::None;
+                continue;
+            }
+            if (escape == Escape::Csi) { if (ch >= 0x40 && ch <= 0x7e) escape = Escape::None; continue; }
+            if (escape == Escape::Osc) { if (ch == 7) escape = Escape::None; else if (ch == 27) escape = Escape::OscEnd; continue; }
+            if (escape == Escape::OscEnd) { escape = ch == '\\' ? Escape::None : Escape::Osc; continue; }
+            if (ch == 27) { escape = Escape::Start; continue; }
+            if (ch == '\r') { carriage = true; continue; }
+            if (ch == '\n') {
+                if (!sw::trim(line).empty()) lines.push_back(std::move(line));
+                line.clear();
+                carriage = false;
+                continue;
+            }
+            if (carriage) { line.clear(); carriage = false; }
+            if (ch == '\t' || ch >= 32) {
+                if (line.size() < 600) line += static_cast<char>(ch);
+            }
+        }
+        post([lines = std::move(lines), partial = line]() mutable {
+            for (auto& entry : lines) {
+                g.jobText = entry;
+                g.transactionLog.push_back(std::move(entry));
+                if (g.transactionLog.size() > 2000) g.transactionLog.pop_front();
+            }
+            if (g.transactionPartial != partial) g.transactionInput.clear();
+            g.transactionPartial = std::move(partial);
+            if (sw::packagePrompt(g.transactionPartial) != sw::Prompt::None) g.transactionDetails = true;
+            g.dirty = true;
+        });
+    }
+    {
+        std::lock_guard<std::mutex> lock(g.jobMutex);
+        g.transactionFd = -1;
+        close(fd);
+    }
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+void startTransaction(std::string title, std::vector<std::vector<std::string>> commands, std::string key = {}) {
+    if (g.jobRunning || commands.empty()) return;
+    if (!key.empty()) g.busyKeys.insert(key);
+    g.jobRunning = true;
+    g.transactionOpen = true;
+    g.transactionDetails = false;
+    g.transactionScroll = 0;
+    g.transactionLog.clear();
+    g.transactionPartial.clear();
+    g.transactionInput.clear();
+    g.jobName = std::move(title);
+    g.jobText.clear();
     g.dirty = true;
+    std::thread([commands = std::move(commands), key = std::move(key)] {
+        bool ok = true;
+        for (const auto& command : commands) {
+            if (!(ok = runTransactionCommand(command))) break;
+        }
+        post([ok, key] {
+            if (!g.transactionPartial.empty()) g.transactionLog.push_back(g.transactionPartial);
+            g.transactionPartial.clear();
+            g.transactionInput.clear();
+            g.busyKeys.erase(key);
+            g.jobRunning = false;
+            g.transactionOk = ok;
+            g.transactionDetails = g.transactionDetails || !ok;
+            g.dirty = true;
+            loadAll();
+        });
+    }).detach();
 }
 
-void openInTerminal(const std::vector<std::string>& argv, const std::string& note) {
-    std::vector<std::string> full = {g.terminal, "-e"};
-    full.insert(full.end(), argv.begin(), argv.end());
-    spawn(full);
-    say(note);
-}
-void aurInstall(const Pkg& p) {
-    if (g.aurHelper.empty() || !sw::validPackageName(p.id)) return;
-    openInTerminal({g.aurHelper, "-S", "--", p.id}, i18n::tr("Opened in the terminal: finish there"));
-}
-void updateAll() {
-    openInTerminal({"bash", projectDir() + "/scripts/system-update.sh", g.useAur && !g.aurHelper.empty() ? "1" : "0", g.useFlatpak && g.haveFlatpak ? "1" : "0"}, i18n::tr("Opened in the terminal: finish there"));
+void sendTransactionReply(const std::string& reply) {
+    const auto prompt = sw::packagePrompt(g.transactionPartial);
+    if (!g.jobRunning || prompt == sw::Prompt::None) return;
+    if (prompt == sw::Prompt::YesNo ? reply != "y" && reply != "n" && !reply.empty()
+        : !sw::validPackageSelection(reply)) return;
+    std::lock_guard<std::mutex> lock(g.jobMutex);
+    if (g.transactionFd < 0) return;
+    termios tty{};
+    if (tcgetattr(g.transactionFd, &tty) != 0 || !(tty.c_lflag & ECHO)) return;
+    const std::string input = reply + "\n";
+    if (write(g.transactionFd, input.data(), input.size()) == static_cast<ssize_t>(input.size())) {
+        g.transactionPartial.clear();
+        g.transactionInput.clear();
+    }
 }
 
-// What the main button of a package does.
-void primaryAction(const Pkg& p) {
-    if (isBusy(p)) return;
-    const bool installed = isInstalled(p);
-    if (p.src == Source::Flatpak) {
-        if (!updateOf(p).empty()) enqueue("update", p);
-        else if (installed) { if (sw::validFlatpakId(p.id)) spawn({"flatpak", "run", p.id}); }
-        else enqueue("install", p);
-    } else if (p.src == Source::Pacman) {
-        if (installed) openDetail(p); else enqueue("install", p);
-    } else openDetail(p);
+void enqueue(const std::string& kind, const Pkg& p) {
+    auto command = jobArgv({kind, p});
+    if (command.empty()) { say(i18n::tr("That package name is not valid")); return; }
+    const char* verb = kind == "install" ? i18n::tr("Installing") : kind == "remove" ? i18n::tr("Removing") : i18n::tr("Updating");
+    startTransaction(std::string(verb) + " " + p.name, {std::move(command)}, pkgKey(p));
+}
+
+std::vector<std::string> aurHelperCommand(const char* operation) {
+    std::vector<std::string> argv = {g.aurHelper, operation, "--sudo=/usr/bin/pkexec",
+        "--sudoflags=--disable-internal-agent", "--color", "never"};
+    if (g.aurHelper == "paru") argv.push_back("--nosudoloop");
+    return argv;
+}
+
+std::vector<std::string> aurCommand(const Pkg& p, AurAction action) {
+    if (!aurActionAvailable(p, action) || !sw::validPackageName(p.id)) return {};
+    auto argv = aurHelperCommand("-S");
+    argv.push_back("--aur");
+    if (action == AurAction::Update) argv.push_back("--needed");
+    if (action == AurAction::Rebuild) argv.push_back("--rebuild");
+    argv.insert(argv.end(), {"--", p.id});
+    return argv;
+}
+
+void updateAll(bool withAur = false) {
+    std::vector<std::vector<std::string>> commands;
+    if (withAur && sourceOn(Source::Aur)) {
+        auto command = aurHelperCommand("-Syu");
+        if (!sourceOn(Source::Pacman)) command.push_back("--aur");
+        commands.push_back(std::move(command));
+    } else if (sourceOn(Source::Pacman)) {
+        commands.push_back({"pkexec", "--disable-internal-agent", "/usr/bin/pacman", "-Syu", "--color", "never"});
+    }
+    if (sourceOn(Source::Flatpak)) commands.push_back({"flatpak", "update"});
+    startTransaction(i18n::tr("Update the system"), std::move(commands));
 }
 
 // ---- the keys --------------------------------------------------------------------------------------------------------------------------
@@ -422,12 +636,17 @@ size_t prevChar(const std::string& s, size_t i) { if (i == 0) return 0; i--; whi
 size_t nextChar(const std::string& s, size_t i) { if (i >= s.size()) return s.size(); i++; while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) i++; return i; }
 
 void closeTopDialog() {
-    if (g.helpOpen) g.helpOpen = false;
-    else if (g.pkgbuildOpen) g.pkgbuildOpen = false;
+    if (g.transactionOpen) { if (!g.jobRunning) g.transactionOpen = false; }
+    else if (g.helpOpen) g.helpOpen = false;
+    else if (g.pkgbuildOpen) {
+        g.pkgbuildOpen = false;
+        g.pkgbuildLoading = false;
+        g.pkgbuildConfirmed = false;
+    }
     else if (g.detailOpen) g.detailOpen = false;
     g.dirty = true;
 }
-bool dialogsOpen() { return g.helpOpen || g.pkgbuildOpen || g.detailOpen; }
+bool dialogsOpen() { return g.transactionOpen || g.helpOpen || g.pkgbuildOpen || g.detailOpen; }
 
 bool handleKey(uint32_t key) {
     if (!g.xkbState) return false;
@@ -439,10 +658,24 @@ bool handleKey(uint32_t key) {
         else if (!g.query.empty()) { g.query.clear(); g.cursor = 0; queryChanged(); }
         return false;
     }
+    if (g.transactionOpen) {
+        const auto prompt = sw::packagePrompt(g.transactionPartial);
+        if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) sendTransactionReply(g.transactionInput);
+        else if (prompt == sw::Prompt::YesNo && (sym == XKB_KEY_y || sym == XKB_KEY_n)) {
+            sendTransactionReply(sym == XKB_KEY_y ? "y" : "n");
+        } else if (prompt == sw::Prompt::Selection) {
+            if (sym == XKB_KEY_BackSpace && !g.transactionInput.empty()) g.transactionInput.pop_back();
+            const uint32_t ch = xkb_keysym_to_utf32(sym);
+            if (ch && ch < 128 && sw::selectionCharacters.find(static_cast<char>(ch)) != std::string_view::npos
+                && g.transactionInput.size() < 80) g.transactionInput += static_cast<char>(ch);
+        }
+        return false;
+    }
     if (dialogsOpen()) {
         if (g.pkgbuildOpen && (sym == XKB_KEY_Down || sym == XKB_KEY_Up || sym == XKB_KEY_Page_Down || sym == XKB_KEY_Page_Up)) {
-            const double d = sym == XKB_KEY_Down ? 36 : sym == XKB_KEY_Up ? -36 : sym == XKB_KEY_Page_Down ? 400 : -400;
-            g.pkgbuildScroll = std::clamp(g.pkgbuildScroll + d, 0.0, std::max(0.0, g_pkgLines.size() * 18.0 - 380));
+            const double page = std::max(36.0, g.pkgbuildViewport - 36);
+            const double d = sym == XKB_KEY_Down ? 36 : sym == XKB_KEY_Up ? -36 : sym == XKB_KEY_Page_Down ? page : -page;
+            g.pkgbuildScroll = std::clamp(g.pkgbuildScroll + d, 0.0, g.pkgbuildScrollMax);
             return true;
         }
         return false;
@@ -503,19 +736,62 @@ void setHover() { setHoverImpl(); updateCursor(); }
 void onClick(uint32_t button) {
     if (button != 0x110) return;
     const int id = g.hoverId, arg = g.hoverArg;
+    if (g.transactionOpen) {
+        if (id == TransactionDetails) g.transactionDetails = !g.transactionDetails;
+        else if (id == TransactionClose && !g.jobRunning) g.transactionOpen = false;
+        else if (id == TransactionYes) sendTransactionReply("y");
+        else if (id == TransactionNo) sendTransactionReply("n");
+        else if (id == TransactionSend) sendTransactionReply(g.transactionInput);
+        g.dirty = true;
+        return;
+    }
     // the dialogs
     if (id == DialogClose) { closeTopDialog(); return; }
     if (id == Scrim) { if (arg == 0) closeTopDialog(); return; }
     if (g.pkgbuildOpen) {
-        if (id == DialogMain && !g.pkgbuild.empty()) { aurInstall(g.detail); g.pkgbuildOpen = false; g.detailOpen = false; g.dirty = true; }
+        if (g.helpOpen) return;
+        const Pkg& p = g.detail;
+        const bool loaded = !g.pkgbuildLoading && !g.pkgbuild.empty();
+        if (id == DialogSecond && isInstalled(p)) {
+            enqueue("remove", p);
+            closeTopDialog();
+        } else if (id == PackageWebsite && (p.url.starts_with("https://") || p.url.starts_with("http://"))) {
+            spawn({"xdg-open", p.url});
+        } else if (id == AurPageLink && sw::validPackageName(p.id)) {
+            spawn({"xdg-open", "https://aur.archlinux.org/packages/" + urlEncode(p.id)});
+        } else if (id == AurRetry && !g.pkgbuildLoading && g.pkgbuild.empty()) {
+            openPkgbuild(p);
+        } else if (id == AurConfirm && loaded) {
+            g.pkgbuildConfirmed = !g.pkgbuildConfirmed;
+        } else if (id == DialogMain && loaded && g.pkgbuildConfirmed) {
+            const auto action = selectedAurAction(p);
+            auto argv = aurCommand(p, action);
+            if (!argv.empty()) {
+                const std::string name = p.name;
+                const std::string key = pkgKey(p);
+                const char* verb = action == AurAction::Install ? i18n::tr("Installing")
+                    : action == AurAction::Update ? i18n::tr("Updating") : i18n::tr("Rebuilding");
+                closeTopDialog();
+                startTransaction(std::string(verb) + " " + name, {std::move(argv)}, key);
+            }
+        } else if (id == BtnClose) g.running = false;
+        else if (id == BtnHelp) g.helpOpen = true;
+        g.dirty = true;
         return;
     }
     if (g.detailOpen) {
         const Pkg p = g.detail;
-        if (id == DialogMain) {
-            if (p.src == Source::Aur) { if (!isInstalled(p)) openPkgbuild(p); else if (!updateOf(p).empty()) { aurInstall(p); g.detailOpen = false; } }
-            else if (isInstalled(p) && updateOf(p).empty()) {}
-            else { primaryAction(p); g.detailOpen = false; }
+        if (g.helpOpen) return;
+        if (id == BtnClose) g.running = false;
+        else if (id == BtnHelp) g.helpOpen = true;
+        else if (id == PackageWebsite && (p.url.starts_with("https://") || p.url.starts_with("http://"))) {
+            spawn({"xdg-open", p.url});
+        } else if (id == DialogMain) {
+            if (!isInstalled(p) || !updateOf(p).empty()) {
+                const bool update = p.src == Source::Flatpak && !updateOf(p).empty();
+                enqueue(update ? "update" : "install", p);
+                g.detailOpen = false;
+            }
         } else if (id == DialogSecond) { enqueue("remove", p); g.detailOpen = false; }
         else if (id == DialogThird) { if (sw::validFlatpakId(p.id)) spawn({"flatpak", "run", p.id}); g.detailOpen = false; }
         g.dirty = true;
@@ -532,15 +808,20 @@ void onClick(uint32_t button) {
         case FilterBtn: g.filter = arg; g.band.reset(); break;
         case CatBtn: g.category = arg; g.band.reset(); break;
         case Card: if (arg >= 0 && arg < static_cast<int>(g.shown.size())) openDetail(g.shown[static_cast<size_t>(arg)]); break;
-        case CardBtn: if (arg >= 0 && arg < static_cast<int>(g.shown.size())) primaryAction(g.shown[static_cast<size_t>(arg)]); break;
-        case HeroBtn: if (const Pkg* f = featured()) primaryAction(*f); break;
         case HeroCard: if (const Pkg* f = featured()) openDetail(*f); break;
         case UpdateAll: updateAll(); break;
+        case UpdateWithAur: updateAll(true); break;
         case Refresh: loadAll(); say(i18n::tr("Looking for updates…")); break;
+        case AurHelperBtn: selectAurHelper(arg); break;
         case ToggleBtn:
+            if (arg == 3) {
+                g.showFeatured = !g.showFeatured;
+                saveSettings();
+                break;
+            }
             if (arg == 0 && g.haveFlatpak) { g.useFlatpak = !g.useFlatpak; if (g.useFlatpak) loadFlatpak(); else { g.catalog.clear(); g.flatpakInstalled.clear(); g.updFlatpak.clear(); } }
-            else if (arg == 1 && g.havePacman) { g.usePacman = !g.usePacman; if (g.usePacman) loadPacman(); else { g.pacmanInstalled.clear(); g.updPacman.clear(); } }
-            else if (arg == 2 && !g.aurHelper.empty()) { g.useAur = !g.useAur; if (g.useAur) loadAur(); else { g.aurInstalled.clear(); g.updAur.clear(); } }
+            else if (arg == 1 && g.havePacman) { g.usePacman = !g.usePacman; if (g.usePacman) { loadPacman(); loadDiscoverCatalog(Source::Pacman); } else { g.pacmanInstalled.clear(); g.updPacman.clear(); } }
+            else if (arg == 2 && !g.aurHelper.empty()) { g.useAur = !g.useAur; if (g.useAur) { loadAur(); loadDiscoverCatalog(Source::Aur); } else { g.aurInstalled.clear(); g.updAur.clear(); } }
             rebuildIndex();
             saveSettings();
             if (!g.query.empty()) startSearch();
@@ -550,7 +831,15 @@ void onClick(uint32_t button) {
     g.dirty = true;
 }
 void onWheel(double v) {
-    if (g.pkgbuildOpen) { g.pkgbuildScroll = std::clamp(g.pkgbuildScroll + v * 3, 0.0, std::max(0.0, g_pkgLines.size() * 18.0 - 380)); g.dirty = true; return; }
+    if (g.transactionOpen) {
+        if (g.transactionDetails) {
+            const int bound = std::max(0, static_cast<int>(g.transactionLog.size()) - 11);
+            g.transactionScroll = std::clamp(g.transactionScroll + (v > 0 ? -3 : 3), 0, bound);
+            g.dirty = true;
+        }
+        return;
+    }
+    if (g.pkgbuildOpen) { g.pkgbuildScroll = std::clamp(g.pkgbuildScroll + v * 3, 0.0, g.pkgbuildScrollMax); g.dirty = true; return; }
     if (dialogsOpen()) return;
     g.band.max = g.contentMax;
     g.band.by(v * 3);
@@ -616,7 +905,7 @@ void onTopConfigure(void*, xdg_toplevel*, int32_t w, int32_t h, wl_array*) {
     if (w > 0 && h > 0) { g.width = std::max(kMinW, w); g.height = std::max(kMinH, h); }
     g.dirty = true;
 }
-void onTopClose(void*, xdg_toplevel*) { g.running = false; }
+void onTopClose(void*, xdg_toplevel*) { if (!g.jobRunning) g.running = false; }
 const xdg_toplevel_listener kToplevelListener = {onTopConfigure, onTopClose, nullptr, nullptr};
 
 void onPEnter(void*, wl_pointer*, uint32_t serial, wl_surface*, wl_fixed_t x, wl_fixed_t y) { g.enterSerial = serial; g.cursorShape = -1; g.inside = true; g.px = wl_fixed_to_double(x); g.py = wl_fixed_to_double(y); setHover(); }
@@ -757,19 +1046,20 @@ int run() {
     std::string lang;
     const std::string cfg = readFile(configPath());
     jsonValue(cfg, "language", lang);
-    std::string mat, style, scale, term;
+    std::string mat, style, scale;
     matsym::assetsDir() = assetsDir();
     matsym::enabled() = jsonValue(cfg, "materialIcons", mat) && mat == "1";
     if (jsonValue(cfg, "iconScale", scale) && !scale.empty()) g_iconScale = std::clamp(std::atoi(scale.c_str()), 60, 150);
     if (jsonValue(cfg, "iconStyle", style) && !style.empty()) g_iconStyle = style;
-    if (jsonValue(cfg, "terminal", term) && !term.empty() && term.find_first_of(" /;&|$`\"'\\") == std::string::npos) g.terminal = term;
     i18n::load(lang, assetsDir(), dataDir() + "/i18n");
     applyShellFont(fontFamilyFromConfig(dataDir() + "/config.json"), fontWeightFromConfig(dataDir() + "/config.json", "fontWeightText", 450), fontWeightFromConfig(dataDir() + "/config.json", "fontWeightTitle", 550));
     loadColors();
     loadSettings();
     g.haveFlatpak = haveTool("flatpak");
     g.havePacman = haveTool("pacman");
-    g.aurHelper = haveTool("yay") ? "yay" : haveTool("paru") ? "paru" : "";
+    g.haveYay = haveTool("yay");
+    g.haveParu = haveTool("paru");
+    resolveAurHelper();
     if (!connectWayland()) return 1;
     g.xkbCtx = g.xkbCtx ? g.xkbCtx : xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     {

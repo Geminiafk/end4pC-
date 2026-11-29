@@ -157,7 +157,13 @@ if mpv_lib.found()
 endif
 
 # Softwar3: the software store (src/software/). It asks flatpak, pacman and (when switched on) the AUR helper; the parsers of what they print are tested alone.
+software_jxl = dependency('libjxl', required: false)
+software_args = []
+software_deps = [wayland_client, pangocairo, pangoft2, fontconfig, gdkpixbuf, rsvg, xkb, threads]
+if software_jxl.found()
+  software_args += ['-DSOFTWAR3_HAVE_JXL']
+  software_deps += [software_jxl]
+endif
 executable('end4pC-softwar3', 'src/software/softwar3.cpp', generated,
-  dependencies: [wayland_client, pangocairo, pangoft2, fontconfig, gdkpixbuf, rsvg, xkb, threads],
-  install: false)
+  cpp_args: software_args, dependencies: software_deps, install: false)
 test('software', executable('software-test', 'tests/software/test_software.cpp', cpp_args: ['-O1'], install: false), timeout: 30)

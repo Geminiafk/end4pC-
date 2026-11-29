@@ -18,26 +18,47 @@ std::vector<CapWindow> capParseWindows(const std::string& rows, int monX, int mo
     return windows;
 }
 
-void capLoadWindows(Capture& c, bool enabled) {
-    if (!enabled || c.record || c.autoAct || wmKind() != Wm::Hyprland) return;
-    const std::string rows = captureArgv({"bash", "-c", R"sh(
+std::string capWindowMonitor(const std::string& name) {
+    return captureArgv({"sh", "-c", R"sh(
+        hyprctl -j monitors | jq -c --arg name "$1" 'first(.[] | select(.name == $name))'
+    )sh", "sh", name});
+}
+
+void capLoadWindows(Capture& c, const std::string& before) {
+    if (before.empty()) return;
+    const std::string rows = captureArgv({"sh", "-c", R"sh(
+        clients=$(hyprctl -j clients) || exit 0
         mon=$(hyprctl -j monitors | jq -c --arg name "$1" 'first(.[] | select(.name == $name))')
         [ -n "$mon" ] || exit 0
-        hyprctl -j clients | jq -r --argjson m "$mon" '
+        printf '%s\n' "$clients" | jq -r --argjson before "$2" --argjson m "$mon" '
             def clean: tostring | gsub("[[:cntrl:]]"; " ");
-            map(select(.mapped and (.size[0] > 0) and (.size[1] > 0))
-                | .special = ((.workspace.name // "") | . == "special" or startswith("special:"))
-                | .visible = (.monitor == $m.id and (.hidden | not) and
-                    ((.pinned and (.special | not)) or
-                    (if .special then .workspace.id == $m.specialWorkspace.id
-                     else .workspace.id == $m.activeWorkspace.id end))))
+            def special:
+                .type == "special" or ((.name // "") | . == "special" or startswith("special:"));
+            # Newer Hyprland reports special workspaces by address, with no numeric ID.
+            def same_workspace($a; $b):
+                if ($a.address // "") != "" and ($b.address // "") != "" then
+                    $a.address == $b.address
+                else
+                    ($a.id | type) == "number" and $a.id != 0 and $a.id == $b.id
+                end;
+            ($before.id == $m.id and ($m.id | type) == "number") as $same_monitor
+            | same_workspace($before.specialWorkspace; $m.specialWorkspace) as $same_special
+            | same_workspace($before.activeWorkspace; $m.activeWorkspace) as $same_regular
+            | map(select(.mapped and (.size[0] > 0) and (.size[1] > 0))
+                | .special = ((.workspace | special) or same_workspace(.workspace; $m.specialWorkspace))
+                # A workspace can change while grim freezes the screen. Only
+                # use geometry if that workspace was active on both sides.
+                | .visible = ($same_monitor and .monitor == $m.id and (.hidden | not) and
+                    (if .special then $same_special and same_workspace(.workspace; $m.specialWorkspace)
+                     else .pinned or ($same_regular and same_workspace(.workspace; $m.activeWorkspace))
+                     end)))
             | sort_by(if .visible then 0 else 1 end, if .special then 0 else 1 end,
                       -(.fullscreen // 0), if .floating then 0 else 1 end,
                       (if (.focusHistoryID // -1) < 0 then 999999 else .focusHistoryID end))
             | .[] | [(.stableId // ""), ((if .title == "" then .class else .title end) // "Window" | clean),
                      (.workspace.name // "" | clean),
                      .at[0], .at[1], .size[0], .size[1], .special, .visible] | @tsv'
-    )sh", "sh", c.monName.c_str()});
+    )sh", "sh", c.monName, before});
     c.windows = capParseWindows(rows, c.monX, c.monY);
     for (int i = 0; i < static_cast<int>(c.windows.size()); ++i)
         c.windowGroup[c.windows[i].special].push_back(i);

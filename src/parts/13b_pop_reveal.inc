@@ -35,8 +35,7 @@ std::chrono::steady_clock::time_point popWake(int phase, std::chrono::steady_clo
 
 void popGroupBegin(cairo_t* cr) { cairo_push_group(cr); }
 constexpr double kPopSlidePx = 36, kPopZoomFrom = 0.88;
-void popGroupEnd(cairo_t* cr, double rev, double ox, double oy, double alpha) {
-    cairo_pop_group_to_source(cr);
+void popPaintSource(cairo_t* cr, double rev, double ox, double oy, double alpha) {
     cairo_matrix_t m;
     if (g_animStyle == "boing") {
         cairo_matrix_init(&m, 1 / rev, 0, 0, 1 / rev, ox * (1 - 1 / rev), oy * (1 - 1 / rev));
@@ -60,6 +59,11 @@ void popGroupEnd(cairo_t* cr, double rev, double ox, double oy, double alpha) {
     }
     cairo_pattern_set_matrix(cairo_get_source(cr), &m);
     cairo_paint_with_alpha(cr, alpha);
+}
+
+void popGroupEnd(cairo_t* cr, double rev, double ox, double oy, double alpha) {
+    cairo_pop_group_to_source(cr);
+    popPaintSource(cr, rev, ox, oy, alpha);
 }
 
 template <class Paint>

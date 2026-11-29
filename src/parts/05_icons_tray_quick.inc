@@ -48,10 +48,15 @@ std::vector<std::string> iconCandidates(const std::string& name, bool filled) {
 
 // An icon of `size` logical px rendered with `px` real pixels (px > size on a fractionally scaled surface, src/hidpi.h). The mask
 // carries the ratio as its device scale, so it still paints `size` px wide in logical units, one mask pixel per buffer pixel.
-cairo_surface_t* iconMaskPx(const std::string& name, bool filled, int size, int px) {
-    static std::map<std::string, cairo_surface_t*> cache;
+static cairo_user_data_key_t kPanelIcons;
+cairo_surface_t* iconMaskPx(const std::string& name, bool filled, int size, int px, IconMaskCache* panel = nullptr) {
+    static IconMaskCache cache;
     const std::string key = name + (filled ? "|f|" : "|" + g_iconStyle + "|") + std::to_string(size) + (px != size ? "@" + std::to_string(px) : "") + (matsym::enabled() ? "|m" : "");
     if (auto it = cache.find(key); it != cache.end()) return it->second;
+
+    if (panel) {
+        if (auto it = panel->find(key); it != panel->end()) return it->second;
+    }
 
     cairo_surface_t* mask = matsym::makeMask(name, filled, px);
     for (const auto& path : iconCandidates(matsym::baseName(name), filled)) {
@@ -69,7 +74,7 @@ cairo_surface_t* iconMaskPx(const std::string& name, bool filled, int size, int 
     }
     if (!mask) std::fprintf(stderr, "icon not found: %s\n", name.c_str());
     else if (px != size) cairo_surface_set_device_scale(mask, double(px) / size, double(px) / size);
-    cache[key] = mask;
+    (panel ? *panel : cache)[key] = mask;
     return mask;
 }
 cairo_surface_t* iconMask(const std::string& name, bool filled, int size) { return iconMaskPx(name, filled, size, size); }
@@ -78,7 +83,8 @@ void drawIcon(cairo_t* cr, const std::string& name, double x, double y, int size
     const int scaled = g_iconScale == 100 ? size : std::max(8, static_cast<int>(std::lround(size * g_iconScale / 100.0)));  // the icon keeps its centre
     x += (size - scaled) / 2.0;
     y += (size - scaled) / 2.0;
-    cairo_surface_t* mask = iconMaskPx(name, filled, scaled, hidpi::bufferExtent(scaled, hidpi::scaleOf(cr)));
+    auto* panel = static_cast<IconMaskCache*>(cairo_get_user_data(cr, &kPanelIcons));
+    cairo_surface_t* mask = iconMaskPx(name, filled, scaled, hidpi::bufferExtent(scaled, hidpi::scaleOf(cr)), panel);
     if (!mask) return;
     cairo_set_source_rgba(cr, c.r, c.g, c.b, 1.0);
     cairo_mask_surface(cr, mask, x, y);

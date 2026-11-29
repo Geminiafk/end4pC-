@@ -2,6 +2,7 @@
 # end4pC control center helper.
 #   cc.sh status          -> writes ~/.cache/end4pC/cc.txt: wifi, wifiName, bt, btName, night (absent | off | on)
 #   cc.sh toggle wifi|bt|night
+#   cc.sh power wifi|bt on|off -> prints ok after confirming the new state
 # Hardware that is not there reports "absent"; the panel shows those tiles dimmed.
 set -u
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/end4pC"
@@ -47,11 +48,12 @@ night_apply() {
 # END4PC_FAKE_NET=1: the radios are the fake ones of scripts/netbt.sh (no hardware needed); the tiles read its list.
 fake_radios() {
     local f="$dir/netbt.txt"
-    "$(dirname "$0")/netbt.sh" list >/dev/null 2>&1
+    "$(dirname "$0")/netbt.sh" snapshot >/dev/null 2>&1
     wifi="$(sed -n 's/^wifi=//p' "$f" | head -n1)"; wname="$(awk -F'\t' '/^ap=1/{print $5; exit}' "$f")"
     bt="$(sed -n 's/^bt=//p' "$f" | head -n1)"; bname="$(awk -F'\t' '$1 ~ /^dev=/ && $2=="connected"{print $5; exit}' "$f")"
 }
-status() {
+status() (
+    exec 9>"$dir/cc-status.lock"; flock 9 || exit 1
     local wifi=absent wname="" bt=absent bname="" night=absent dev tool
     if [ -n "${END4PC_FAKE_NET:-}" ]; then
         fake_radios
@@ -80,10 +82,22 @@ status() {
     fi
     printf 'wifi=%s\nwifiName=%s\nbt=%s\nbtName=%s\nnight=%s\n' "$wifi" "$wname" "$bt" "$bname" "$night" > "$dir/cc.txt.tmp"
     mv -f "$dir/cc.txt.tmp" "$dir/cc.txt"
-}
+)
 
 case "${1:-}" in
     status) status ;;
+    power)
+        radio="${2:-}"; target="${3:-}"; rc=0
+        case "$radio:$target" in wifi:on|wifi:off|bt:on|bt:off) ;; *) exit 2 ;; esac
+        if [ -n "${END4PC_FAKE_NET:-}" ]; then
+            "$(dirname "$0")/netbt.sh" fake-power "$radio" "$target" || rc=$?
+        elif [ "$radio" = wifi ]; then
+            timeout 8 nmcli radio wifi "$target" >/dev/null 2>&1 || rc=$?
+        else
+            if [ "$target" = on ] && command -v rfkill >/dev/null; then rfkill unblock bluetooth 2>/dev/null; fi
+            timeout 5 bluetoothctl power "$target" >/dev/null 2>&1 || rc=$?
+        fi
+        status && [ "$rc" -eq 0 ] && grep -qx "$radio=$target" "$dir/cc.txt" && echo ok ;;
     toggle)
         if [ -n "${END4PC_FAKE_NET:-}" ]; then "$(dirname "$0")/netbt.sh" fake-toggle "${2:-}"; sleep 0.4; status; exit 0; fi
         case "${2:-}" in

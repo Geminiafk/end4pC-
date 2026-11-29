@@ -523,6 +523,7 @@ void onRelease(uint32_t button) {
 }
 
 void onClick(uint32_t button) {
+    setHoverImpl();  // (what is under the pointer now, not at the last motion)
     const int id = g.hoverId, arg = g.hoverArg;
     if (g.dialog) {
         if (button != 0x110) return;

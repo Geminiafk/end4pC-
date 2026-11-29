@@ -1035,6 +1035,7 @@ void drawTransaction(cairo_t* cr, int W, int H) {
 void drawContent(cairo_t* cr, int W, int H) {
     const Rect area{kPad, kContentY, W - 2 * kPad, H - kContentY - kPad};
     hot(area, Content);
+    const size_t firstHit = g.hits.size();  // (what is drawn below can be scrolled partly out of the area: only the part that is seen takes clicks)
     cairo_save(cr);
     cairo_rectangle(cr, area.x - 4, area.y, area.w + 8, area.h);
     cairo_clip(cr);
@@ -1093,6 +1094,12 @@ void drawContent(cairo_t* cr, int W, int H) {
         } else total = y - base + drawGrid(cr, area, y, items);
     }
     cairo_restore(cr);
+    for (size_t i = g.hits.size(); i-- > firstHit;) {
+        Rect& r = g.hits[i].r;
+        const double x0 = std::max(r.x, area.x), y0 = std::max(r.y, area.y), x1 = std::min(r.x + r.w, area.x + area.w), y1 = std::min(r.y + r.h, area.y + area.h);
+        if (x1 <= x0 || y1 <= y0) g.hits.erase(g.hits.begin() + static_cast<long>(i));
+        else r = {x0, y0, x1 - x0, y1 - y0};
+    }
     g.contentMax = std::max(0.0, total - area.h + 8);
     g.band.max = g.contentMax;
     if (g.band.pos > g.contentMax) g.band.pos = g.contentMax;

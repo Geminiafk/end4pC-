@@ -308,6 +308,7 @@ void onRelease(uint32_t button) {
     g.draggingVolume = false;
 }
 void onClick(uint32_t button) {
+    setHoverImpl();  // (what is under the pointer now, not at the last motion)
     touch();
     if (button != 0x110) return;
     switch (g.hoverId) {

@@ -735,6 +735,7 @@ void setHover() { setHoverImpl(); updateCursor(); }
 
 void onClick(uint32_t button) {
     if (button != 0x110) return;
+    setHoverImpl();  // (what is under the pointer now, not what was there at the last motion: a click can come right after the window gets the pointer)
     const int id = g.hoverId, arg = g.hoverArg;
     if (g.transactionOpen) {
         if (id == TransactionDetails) g.transactionDetails = !g.transactionDetails;

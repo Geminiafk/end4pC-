@@ -8,6 +8,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sw {
@@ -20,7 +21,8 @@ struct Pkg {
     std::string name, summary, version, newVersion;
     std::string origin;   // flatpak: the remote; pacman: the repository
     std::string inst;     // flatpak: the installation (system, user...)
-    std::string maintainer, url;
+    std::string maintainer, url, packageBase, downloadSize, installedSize, license;
+    std::vector<std::string> depends, makeDepends;
     bool installed = false, update = false, outOfDate = false;
     int votes = 0;
     double popularity = 0;
@@ -139,7 +141,15 @@ inline std::vector<Pkg> parsePacmanInfo(const std::string& out, bool installed) 
         else if (key == "Version") cur.version = val;
         else if (key == "Description") cur.summary = val;
         else if (key == "Repository") cur.origin = val;
+        else if (key == "Installed From" && cur.origin.empty() && val != "None") cur.origin = val;
         else if (key == "URL") cur.url = val;
+        else if (key == "Download Size") cur.downloadSize = val;
+        else if (key == "Installed Size") cur.installedSize = val;
+        else if (key == "Licenses" && val != "None") cur.license = val;
+        else if (key == "Depends On" && val != "None") {
+            std::istringstream deps(val);
+            for (std::string dep; deps >> dep;) cur.depends.push_back(std::move(dep));
+        }
     }
     flush();
     return v;
@@ -161,6 +171,29 @@ inline std::vector<Pkg> parseUpdates(const std::string& out, Source src) {
         v.push_back(std::move(p));
     }
     return v;
+}
+
+enum class Prompt { None, YesNo, Selection };
+
+inline Prompt packagePrompt(const std::string& text) {
+    const std::string line = lower(trim(text));
+    const std::string question = line.ends_with(':') ? trim(line.substr(0, line.size() - 1)) : line;
+    if (question.ends_with("[y/n]") || question.ends_with("(y/n)")) return Prompt::YesNo;
+    if (line == "==>") return Prompt::Selection;  // yay displays its choices on preceding lines.
+    if (line.ends_with(':') && (line.find("enter a selection") != std::string::npos
+        || line.find("enter a number") != std::string::npos
+        || line.find("which do you want") != std::string::npos
+        || line.find("which installation") != std::string::npos)) return Prompt::Selection;
+    return Prompt::None;
+}
+
+inline constexpr std::string_view selectionCharacters = "0123456789,- ^abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+inline bool validPackageSelection(const std::string& reply) {
+    const std::string value = lower(trim(reply));
+    return value.find_first_not_of("0123456789,- ^") == std::string::npos
+        || value == "a" || value == "all" || value == "n" || value == "none"
+        || value == "ab" || value == "abort" || value == "i" || value == "installed"
+        || value == "no" || value == "notinstalled";
 }
 
 // ---- a small JSON reader (the answer of the AUR) --------------------------------------------------------------------------------------------
@@ -284,6 +317,20 @@ inline std::vector<Pkg> parseAurJson(const std::string& text) {
         p.summary = str(o, "Description");
         p.version = str(o, "Version");
         p.maintainer = str(o, "Maintainer");
+        p.packageBase = str(o, "PackageBase");
+        auto list = [&](const char* key) {
+            std::vector<std::string> values;
+            if (const Json* array = o.get(key); array && array->kind == Json::Arr) {
+                for (const Json& item : array->a) if (item.kind == Json::Str && !item.s.empty()) values.push_back(item.s);
+            }
+            return values;
+        };
+        p.depends = list("Depends");
+        p.makeDepends = list("MakeDepends");
+        for (const std::string& license : list("License")) {
+            if (!p.license.empty()) p.license += ", ";
+            p.license += license;
+        }
         p.url = str(o, "URL");
         p.votes = static_cast<int>(num(o, "NumVotes"));
         p.popularity = num(o, "Popularity");
